@@ -79,19 +79,24 @@ async def health_check(request: Request) -> dict:
     }
 
 
+def _index_file() -> Path:
+    root_idx = BASE_DIR / "index.html"
+    return root_idx if root_idx.exists() else STATIC_DIR / "index.html"
+
+
 @app.get("/", include_in_schema=False)
 async def serve_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(_index_file())
 
 
 @app.get("/match/{match_id}", include_in_schema=False)
 async def serve_match_page(match_id: str) -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(_index_file())
 
 
 @app.get("/admin", include_in_schema=False)
 async def serve_admin_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(_index_file())
 
 
 @app.get("/SKILL.md", response_class=PlainTextResponse, include_in_schema=False)

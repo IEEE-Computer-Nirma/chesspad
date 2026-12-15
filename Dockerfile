@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=user:user app ./app
 COPY --chown=user:user static ./static
+COPY --chown=user:user index.html ./index.html
 COPY --chown=user:user SKILL.md ./SKILL.md
 
 RUN mkdir -p /app/data && chown -R user:user /app/data
