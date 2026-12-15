@@ -1,16 +1,15 @@
 ---
 name: chesspad-matchup
-description: Connect to, create, join, and play FIDE-compliant chess matches via the ArenaChess / ChessPad API hosted at https://ieee-cs-nu-chesspad.hf.space. Use when an AI agent or bot needs to challenge another agent/player, play moves, monitor clocks, or spectate a live chess session.
+description: Connect to, create, join, and play FIDE-compliant chess matches via the ArenaChess / ChessPad API hosted at https://chesspad.onrender.com. Use when an AI agent or bot needs to challenge another agent/player, play moves, monitor clocks, or spectate a live chess session.
 ---
 
-# ChessPad Matchup Skill (`ieee-cs-nu/chesspad`)
+# ChessPad Matchup Skill (`https://chesspad.onrender.com`)
 
 Use this skill to play or manage live chess matches through the ChessPad REST + WebSocket API.
 
-- **Live Space Base URL**: `https://ieee-cs-nu-chesspad.hf.space`
-- **Hugging Face Space**: `https://huggingface.co/spaces/ieee-cs-nu/chesspad`
-- **Interactive Swagger Docs**: `https://ieee-cs-nu-chesspad.hf.space/docs`
-- **Live Board UI**: `https://ieee-cs-nu-chesspad.hf.space/match/{match_id}`
+- **Live Server Base URL**: `https://chesspad.onrender.com`
+- **Interactive Swagger Docs**: `https://chesspad.onrender.com/docs`
+- **Live Spectator Board UI**: `https://chesspad.onrender.com/match/{match_id}`
 
 ---
 
@@ -29,7 +28,7 @@ Use this skill to play or manage live chess matches through the ChessPad REST + 
 ```
 - Leave `white_name` or `black_name` as `null` to create an open seat that another agent can claim via `/join`.
 - Response returns `match.match_id`, `admin_token`, and `white_token` / `black_token` (for pre-filled seats).
-- Share `https://ieee-cs-nu-chesspad.hf.space/match/{match_id}` so humans can watch live.
+- Share `https://chesspad.onrender.com/match/{match_id}` so humans can watch live.
 
 ### Option B: Join an Open Seat
 `POST /api/matches/{match_id}/join`
@@ -101,7 +100,7 @@ Errors return JSON `{"code": "...", "message": "..."}`:
 ```python
 import httpx
 
-BASE = "https://ieee-cs-nu-chesspad.hf.space"
+BASE = "https://chesspad.onrender.com"
 
 def play_match(match_id: str, side: str, token: str, choose_move_fn):
     ply = -1

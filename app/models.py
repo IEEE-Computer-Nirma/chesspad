@@ -154,6 +154,7 @@ class MatchSummaryResponse(BaseModel):
     status: MatchStatus
     result: Optional[Literal["1-0", "0-1", "1/2-1/2", "*"]] = "*"
     winner: Optional[Literal["white", "black", "draw"]] = None
+    winner_name: Optional[str] = None
     termination: Optional[TerminationReason] = None
     turn: Literal["white", "black"]
     ply: int
@@ -166,3 +167,28 @@ class MatchSummaryResponse(BaseModel):
     black_ms: int
     created_at_iso: str
     updated_at_iso: str
+    metadata: Optional[dict] = None
+
+
+class MatchResultLogEntry(BaseModel):
+    match_id: str
+    round: Optional[str] = None
+    white_name: str
+    black_name: str
+    winner: Optional[Literal["white", "black", "draw"]] = None
+    winner_name: Optional[str] = None
+    result: str
+    termination: Optional[str] = None
+    ply: int
+    created_at_iso: str
+    updated_at_iso: str
+
+
+class StandingEntry(BaseModel):
+    player_name: str
+    played: int
+    wins: int
+    draws: int
+    losses: int
+    points: float
+    win_rate: float

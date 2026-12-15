@@ -1,4 +1,4 @@
-// Interactive SVG Chessboard renderer
+// Interactive SVG Chessboard renderer + material/captured pieces helper
 class ChessBoardUI {
   constructor(containerEl, promoModalEl, onMoveCallback) {
     this.containerEl = containerEl;
@@ -12,7 +12,9 @@ class ChessBoardUI {
 
   setFlipped(flipped) {
     this.flipped = flipped;
-    if (this.state) this.render(this.state, this.canInteract);
+    if (this.state) {
+      this.renderFen(this.displayFen || this.state.fen, this.lastMoveOverride, this.canInteract);
+    }
   }
 
   parseFenBoard(fen) {
@@ -35,6 +37,35 @@ class ChessBoardUI {
     return board;
   }
 
+  computeMaterial(fen) {
+    const startCounts = { P: 8, N: 2, B: 2, R: 2, Q: 1, p: 8, n: 2, b: 2, r: 2, q: 1 };
+    const values = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
+    const currentCounts = { P: 0, N: 0, B: 0, R: 0, Q: 0, p: 0, n: 0, b: 0, r: 0, q: 0 };
+    const placement = fen.split(' ')[0];
+    for (const ch of placement) {
+      if (currentCounts[ch] !== undefined) currentCounts[ch]++;
+    }
+    let whiteScore = 0;
+    let blackScore = 0;
+    const capturedByWhite = []; // black pieces captured
+    const capturedByBlack = []; // white pieces captured
+
+    for (const p of ['Q', 'R', 'B', 'N', 'P']) {
+      whiteScore += currentCounts[p] * values[p];
+      blackScore += currentCounts[p.toLowerCase()] * values[p];
+      const missingBlack = Math.max(0, startCounts[p.toLowerCase()] - currentCounts[p.toLowerCase()]);
+      for (let i = 0; i < missingBlack; i++) capturedByWhite.push('b' + p);
+      const missingWhite = Math.max(0, startCounts[p] - currentCounts[p]);
+      for (let i = 0; i < missingWhite; i++) capturedByBlack.push('w' + p);
+    }
+    return {
+      whiteAdv: whiteScore - blackScore,
+      blackAdv: blackScore - whiteScore,
+      capturedByWhite,
+      capturedByBlack,
+    };
+  }
+
   getLegalTargetsFrom(square) {
     if (!this.state || !this.canInteract) return [];
     return (this.state.legal_moves_uci || []).filter((uci) => uci.startsWith(square));
@@ -49,7 +80,6 @@ class ChessBoardUI {
       );
       if (matchingMoves.length > 0) {
         if (matchingMoves.length > 1) {
-          // Pawn promotion
           this.showPromotionModal(this.selectedSquare, sq, this.state.turn);
         } else {
           this.selectedSquare = null;
@@ -92,19 +122,26 @@ class ChessBoardUI {
 
   render(state, canInteract) {
     this.state = state;
+    this.renderFen(state.fen, state.last_move, canInteract, state.in_check, state.turn);
+  }
+
+  renderFen(fen, lastMove, canInteract, inCheck = false, turn = 'white') {
+    this.displayFen = fen;
+    this.lastMoveOverride = lastMove;
     this.canInteract = canInteract;
-    const boardMap = this.parseFenBoard(state.fen);
+
+    const boardMap = this.parseFenBoard(fen);
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
     const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
 
     const displayRanks = this.flipped ? [...ranks].reverse() : ranks;
     const displayFiles = this.flipped ? [...files].reverse() : files;
 
-    const lastFrom = state.last_move ? state.last_move.uci.slice(0, 2) : null;
-    const lastTo = state.last_move ? state.last_move.uci.slice(2, 4) : null;
-    const legalFromSelected = this.selectedSquare ? this.getLegalTargetsFrom(this.selectedSquare) : [];
+    const lastFrom = lastMove ? lastMove.uci.slice(0, 2) : null;
+    const lastTo = lastMove ? lastMove.uci.slice(2, 4) : null;
+    const legalFromSelected = this.selectedSquare && canInteract ? this.getLegalTargetsFrom(this.selectedSquare) : [];
     const legalTargetSet = new Set(legalFromSelected.map((u) => u.slice(2, 4)));
-    const kingChar = state.turn === 'white' ? 'K' : 'k';
+    const kingChar = turn === 'white' ? 'K' : 'k';
 
     this.containerEl.innerHTML = '';
     for (let rIdx = 0; rIdx < 8; rIdx++) {
@@ -119,10 +156,10 @@ class ChessBoardUI {
         const sqEl = document.createElement('div');
         sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
         if (sq === lastFrom || sq === lastTo) sqEl.classList.add('last-move');
-        if (sq === this.selectedSquare) sqEl.classList.add('selected');
+        if (sq === this.selectedSquare && canInteract) sqEl.classList.add('selected');
 
         const piece = boardMap[sq];
-        if (state.in_check && piece === kingChar) {
+        if (inCheck && piece === kingChar) {
           sqEl.classList.add('in-check');
         }
 

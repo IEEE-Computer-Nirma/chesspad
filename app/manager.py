@@ -21,10 +21,12 @@ from app.models import (
     JoinMatchRequest,
     JoinMatchResponse,
     MatchStateResponse,
+    MatchResultLogEntry,
     MatchStatus,
     MatchSummaryResponse,
     MoveRecord,
     PlayerSlot,
+    StandingEntry,
     TerminationReason,
 )
 from app.storage import MatchStorage
@@ -139,6 +141,15 @@ class MatchSession:
             metadata=self.metadata,
         )
 
+    def _resolve_winner_name(self) -> Optional[str]:
+        if self.winner == "white":
+            return self.white_name or "White"
+        if self.winner == "black":
+            return self.black_name or "Black"
+        if self.winner == "draw":
+            return "Draw"
+        return None
+
     def to_summary_response(self) -> MatchSummaryResponse:
         clock_snap = self.clock.snapshot()
         return MatchSummaryResponse(
@@ -146,6 +157,7 @@ class MatchSession:
             status=self.status,
             result=self.result,
             winner=self.winner,
+            winner_name=self._resolve_winner_name(),
             termination=self.termination,
             turn=self.engine.turn,
             ply=self.engine.ply,
@@ -158,6 +170,7 @@ class MatchSession:
             black_ms=clock_snap.black_ms,
             created_at_iso=self.created_at_iso,
             updated_at_iso=self.updated_at_iso,
+            metadata=self.metadata,
         )
 
 
@@ -242,6 +255,74 @@ class MatchManager:
             items = [s for s in items if s.status == status]
         items.sort(key=lambda s: s.updated_at_iso, reverse=True)
         return [s.to_summary_response() for s in items[:limit]]
+
+    def get_results_log(self, round_filter: Optional[str] = None) -> list[MatchResultLogEntry]:
+        completed = [s for s in self.sessions.values() if s.status == MatchStatus.COMPLETED]
+        if round_filter:
+            completed = [
+                s for s in completed
+                if s.metadata and str(s.metadata.get("round", "")).lower() == round_filter.lower()
+            ]
+        completed.sort(key=lambda s: s.updated_at_iso, reverse=True)
+        return [
+            MatchResultLogEntry(
+                match_id=s.match_id,
+                round=str(s.metadata.get("round")) if s.metadata and s.metadata.get("round") else None,
+                white_name=s.white_name or "White",
+                black_name=s.black_name or "Black",
+                winner=s.winner,
+                winner_name=s._resolve_winner_name(),
+                result=s.result or "*",
+                termination=s.termination.value if s.termination else None,
+                ply=s.engine.ply,
+                created_at_iso=s.created_at_iso,
+                updated_at_iso=s.updated_at_iso,
+            )
+            for s in completed
+        ]
+
+    def get_standings(self, round_filter: Optional[str] = None) -> list[StandingEntry]:
+        logs = self.get_results_log(round_filter=round_filter)
+        stats: dict[str, dict[str, float | int]] = {}
+
+        def _ensure(name: str) -> dict[str, float | int]:
+            if name not in stats:
+                stats[name] = {"played": 0, "wins": 0, "draws": 0, "losses": 0, "points": 0.0}
+            return stats[name]
+
+        for row in logs:
+            w = _ensure(row.white_name)
+            b = _ensure(row.black_name)
+            w["played"] += 1
+            b["played"] += 1
+            if row.winner == "white":
+                w["wins"] += 1
+                w["points"] += 1.0
+                b["losses"] += 1
+            elif row.winner == "black":
+                b["wins"] += 1
+                b["points"] += 1.0
+                w["losses"] += 1
+            elif row.winner == "draw":
+                w["draws"] += 1
+                b["draws"] += 1
+                w["points"] += 0.5
+                b["points"] += 0.5
+
+        standings = [
+            StandingEntry(
+                player_name=name,
+                played=int(d["played"]),
+                wins=int(d["wins"]),
+                draws=int(d["draws"]),
+                losses=int(d["losses"]),
+                points=float(d["points"]),
+                win_rate=round((float(d["points"]) / int(d["played"])) * 100.0, 1) if d["played"] else 0.0,
+            )
+            for name, d in stats.items()
+        ]
+        standings.sort(key=lambda x: (-x.points, -x.wins, x.losses, x.player_name.lower()))
+        return standings
 
     def _persist(self, session: MatchSession) -> None:
         self.storage.save_match(

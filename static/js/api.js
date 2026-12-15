@@ -21,6 +21,14 @@ const ApiClient = {
     return this.request('/api/matches?limit=50');
   },
 
+  getResults() {
+    return this.request('/api/results');
+  },
+
+  getStandings() {
+    return this.request('/api/standings');
+  },
+
   createMatch(payload) {
     return this.request('/api/matches', {
       method: 'POST',

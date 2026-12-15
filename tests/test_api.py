@@ -39,7 +39,7 @@ async def test_health_and_ui_routes(client: httpx.AsyncClient):
 
     r_llms = await client.get("/llms.txt")
     assert r_llms.status_code == 200
-    assert "https://ieee-cs-nu-chesspad.hf.space" in r_llms.text
+    assert "https://chesspad.onrender.com" in r_llms.text
 
 
 @pytest.mark.asyncio
@@ -164,3 +164,33 @@ async def test_timeout_insufficient_material_is_draw(client: httpx.AsyncClient):
     assert state["status"] == "completed"
     assert state["result"] == "1/2-1/2"
     assert state["termination"] == "timeout_insufficient_material"
+
+
+@pytest.mark.asyncio
+async def test_competition_results_standings_and_csv(client: httpx.AsyncClient):
+    c1 = (await client.post(
+        "/api/matches",
+        json={"white_name": "AlphaBot", "black_name": "BetaBot", "untimed": True, "metadata": {"round": "Final"}},
+    )).json()
+    mid = c1["match"]["match_id"]
+    w_tok = c1["white_token"]
+    b_tok = c1["black_token"]
+
+    # BetaBot resigns -> AlphaBot wins
+    await client.post(f"/api/matches/{mid}/resign", headers={"Authorization": f"Bearer {b_tok}"})
+
+    results = (await client.get("/api/results?round=Final")).json()
+    assert len(results) == 1
+    assert results[0]["winner_name"] == "AlphaBot"
+    assert results[0]["round"] == "Final"
+
+    standings = (await client.get("/api/standings")).json()
+    assert standings[0]["player_name"] == "AlphaBot"
+    assert standings[0]["points"] == 1.0
+    assert standings[1]["player_name"] == "BetaBot"
+    assert standings[1]["points"] == 0.0
+
+    csv_res = await client.get("/api/results/export")
+    assert csv_res.status_code == 200
+    assert "AlphaBot" in csv_res.text
+    assert "matchoff_results.csv" in csv_res.headers.get("content-disposition", "")
