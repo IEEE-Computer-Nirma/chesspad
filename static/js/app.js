@@ -479,8 +479,11 @@
     const roundBadge = state.metadata && state.metadata.round
       ? `<span class="pill pill-round">${state.metadata.round}</span>`
       : '';
+    const tcBadge = state.clock.untimed
+      ? `<span class="pill pill-completed">Untimed</span>`
+      : `<span class="pill pill-completed">${Math.round(state.clock.initial_ms / 60000)}+${Math.round(state.clock.increment_ms / 1000)}</span>`;
     document.getElementById('broadcast-title').innerHTML =
-      `<span>Match <code>${state.match_id}</code></span>${roundBadge}<span>${state.white.name || 'Open'} vs ${state.black.name || 'Open'}</span>`;
+      `<span>Match <code>${state.match_id}</code></span>${roundBadge}${tcBadge}<span>${state.white.name || 'Open'} vs ${state.black.name || 'Open'}</span>`;
 
     const topSide = flipped ? 'white' : 'black';
     const botSide = flipped ? 'black' : 'white';

@@ -44,8 +44,8 @@ class ErrorResponse(BaseModel):
 class CreateMatchRequest(BaseModel):
     white_name: Optional[str] = Field(default=None, max_length=64, description="White player or bot name. Leave empty for open seat.")
     black_name: Optional[str] = Field(default=None, max_length=64, description="Black player or bot name. Leave empty for open seat.")
-    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000, description="Initial clock per side in milliseconds (0 = unlimited if untimed=true).")
-    increment_ms: int = Field(default=3_000, ge=0, le=300_000, description="Fischer increment per move in milliseconds.")
+    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000, description="Initial clock per side in milliseconds.")
+    increment_ms: int = Field(default=0, ge=0, le=300_000, description="Fischer increment per move in milliseconds.")
     untimed: bool = Field(default=False, description="If true, clocks are disabled.")
     start_fen: Optional[str] = Field(default=None, description="Optional custom starting FEN.")
     clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE, description="When the clock begins ticking.")

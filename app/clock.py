@@ -83,13 +83,8 @@ class ChessClock:
         if not self.running:
             elapsed_ms = 0
             if start_if_idle:
-                # First move in 'first_move' mode: no time deducted from mover, opponent's clock starts
-                if side == "white":
-                    self.white_ms += self.increment_ms
-                    after_ms = self.white_ms
-                else:
-                    self.black_ms += self.increment_ms
-                    after_ms = self.black_ms
+                # First move in 'first_move' mode: clock was idle, so keep initial_ms and start opponent's clock
+                after_ms = self.white_ms if side == "white" else self.black_ms
                 self.running = True
                 self.active_side = opponent
                 self._last_tick = now

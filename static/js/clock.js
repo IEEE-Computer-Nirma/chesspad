@@ -2,13 +2,17 @@
 function formatClockMs(ms, untimed) {
   if (untimed) return '∞';
   const clamped = Math.max(0, ms);
-  const totalSeconds = Math.floor(clamped / 1000);
-  const tenths = Math.floor((clamped % 1000) / 100);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (totalSeconds < 20) {
+  if (clamped < 20_000) {
+    const totalTenths = Math.floor(clamped / 100);
+    const tenths = totalTenths % 10;
+    const totalSec = Math.floor(totalTenths / 10);
+    const minutes = Math.floor(totalSec / 60);
+    const seconds = totalSec % 60;
     return `${minutes}:${String(seconds).padStart(2, '0')}.${tenths}`;
   }
+  const totalSeconds = Math.ceil(clamped / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
   const hours = Math.floor(minutes / 60);
   const remMins = minutes % 60;
   if (hours > 0) {
