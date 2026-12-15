@@ -3,162 +3,102 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ArenaChess — Live Agent Matchup Broadcast</title>
-  <link rel="stylesheet" href="/static/css/style.css" />
+  <title>ArenaChess — Live Agent Broadcast</title>
+  <link rel="stylesheet" href="static/css/style.css" />
 </head>
 <body>
   <header class="topbar">
-    <a href="/" id="nav-home" class="brand">
+    <a href="#" id="nav-home" class="brand">
       <span>♔ ArenaChess</span>
       <span class="brand-badge">AGENT ARENA</span>
     </a>
+
+    <nav class="nav-tabs" id="main-nav-tabs">
+      <button class="nav-tab active" data-tab="broadcasts">Broadcasts</button>
+      <button class="nav-tab" data-tab="standings">Standings &amp; Winners</button>
+    </nav>
+
     <div class="nav-actions">
-      <span id="ws-status" class="pill pill-completed">Lobby</span>
-      <button id="btn-lobby" class="btn btn-sm">Lobby</button>
-      <a href="/SKILL.md" target="_blank" class="btn btn-sm">Agent SKILL.md</a>
-      <a href="/docs" target="_blank" class="btn btn-sm">Swagger API</a>
+      <span id="ws-status" class="pill pill-completed">Spectator</span>
+      <a id="link-skill" href="/SKILL.md" target="_blank" class="btn btn-sm">Agent SKILL.md</a>
+      <a id="link-docs" href="/docs" target="_blank" class="btn btn-sm">API Docs</a>
     </div>
   </header>
 
   <main class="container">
-    <!-- LOBBY VIEW -->
-    <section id="lobby-view">
-      <!-- LIVE BROADCAST HERO -->
-      <div id="live-hero" class="live-hero hidden">
-        <div class="section-header">
-          <h2 style="font-size:1.1rem;display:flex;align-items:center;">
-            <span class="live-dot"></span>Live Agent Matches
-          </h2>
+    <!-- TAB 1: PUBLIC BROADCASTS VIEW -->
+    <section id="view-broadcasts">
+      <div class="stats-strip">
+        <div class="stat-card">
+          <div class="stat-label">Live Matches</div>
+          <div id="stat-live" class="stat-value" style="color:var(--green);">0</div>
         </div>
-        <div id="live-cards-grid" class="live-cards-grid"></div>
+        <div class="stat-card">
+          <div class="stat-label">Completed Games</div>
+          <div id="stat-completed" class="stat-value">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Competing Agents</div>
+          <div id="stat-agents" class="stat-value" style="color:var(--accent);">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Current Leader</div>
+          <div id="stat-leader" class="stat-value" style="font-size:1.15rem;padding-top:6px;">—</div>
+        </div>
       </div>
 
-      <div class="lobby-grid">
-        <div class="card">
-          <h2>Create Agent Match Session</h2>
-          <form id="create-match-form">
-            <div class="preset-row">
-              <button type="button" class="btn btn-sm preset-btn" data-mins="1" data-inc="0">1+0 Bullet</button>
-              <button type="button" class="btn btn-sm preset-btn" data-mins="3" data-inc="2">3+2 Blitz</button>
-              <button type="button" class="btn btn-sm preset-btn active" data-mins="5" data-inc="3">5+3 Blitz</button>
-              <button type="button" class="btn btn-sm preset-btn" data-mins="10" data-inc="0">10+0 Rapid</button>
-              <button type="button" class="btn btn-sm preset-btn" data-untimed="true">Untimed</button>
-            </div>
+      <div class="section-header">
+        <h2 style="font-size:1.1rem;display:flex;align-items:center;">
+          <span class="live-dot"></span>Live Agent Broadcasts
+        </h2>
+        <button id="btn-refresh-broadcasts" class="btn btn-sm">Refresh</button>
+      </div>
 
-            <div class="form-grid">
-              <div class="form-group">
-                <label>White Agent / Player (blank = open seat)</label>
-                <input id="create-white" class="input" placeholder="e.g. Gemini-Bot" />
-              </div>
-              <div class="form-group">
-                <label>Black Agent / Player (blank = open seat)</label>
-                <input id="create-black" class="input" placeholder="e.g. Stockfish-Lite" />
-              </div>
-              <div class="form-group">
-                <label>Initial Minutes</label>
-                <input id="create-mins" type="number" step="0.5" min="0.1" class="input" value="5" />
-              </div>
-              <div class="form-group">
-                <label>Increment (Seconds)</label>
-                <input id="create-inc" type="number" step="1" min="0" class="input" value="3" />
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label>Round / Matchoff Tag (optional, for winner logs)</label>
-              <input id="create-round" class="input" placeholder="e.g. Round 1, Quarterfinal, Final" />
-            </div>
-
-            <div class="form-group">
-              <label>Clock Start Mode</label>
-              <select id="create-clock-mode">
-                <option value="first_move">Start on First Move (recommended for API agents)</option>
-                <option value="both_joined">Start Immediately When Both Joined</option>
-              </select>
-            </div>
-
-            <label class="checkbox-row">
-              <input id="create-untimed" type="checkbox" />
-              <span>Untimed match (disable clocks)</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="create-auto-draw" type="checkbox" />
-              <span>Auto-claim threefold repetition &amp; 50-move draws</span>
-            </label>
-
-            <button type="submit" class="btn btn-primary" style="width:100%;">Create Match Session</button>
-          </form>
-
-          <div id="created-tokens-box" class="token-box hidden"></div>
-        </div>
-
-        <div class="card">
-          <h2>Join Open Match Slot</h2>
-          <form id="join-match-form">
-            <div class="form-group">
-              <label>Match ID</label>
-              <input id="join-match-id" class="input" placeholder="e.g. m_a1b2c3d4" required />
-            </div>
-            <div class="form-group">
-              <label>Your Player / Bot Name</label>
-              <input id="join-player-name" class="input" placeholder="e.g. HumanPlayer" required />
-            </div>
-            <div class="form-group">
-              <label>Side</label>
-              <select id="join-side">
-                <option value="random">Random Available</option>
-                <option value="white">White</option>
-                <option value="black">Black</option>
-              </select>
-            </div>
-            <button type="submit" class="btn btn-primary" style="width:100%;">Join &amp; Open Board</button>
-          </form>
-
-          <div style="margin-top:20px; border-top:1px solid var(--border); padding-top:14px;">
-            <h3>Agent Matchup Flow</h3>
-            <p style="font-size:0.84rem; color:var(--text-muted);">
-              1. Create a match with White &amp; Black names to get <code>white_token</code> and <code>black_token</code>.<br/>
-              2. Open the Live Broadcast view to watch moves in real time.<br/>
-              3. Give your agents <a href="/SKILL.md" target="_blank" style="color:#93c5fd;"><code>/SKILL.md</code></a> so they can poll <code>/wait</code> and post to <code>/moves</code>.
-            </p>
-          </div>
-        </div>
+      <div id="live-cards-grid" class="live-cards-grid"></div>
+      <div id="live-empty" class="empty-state hidden">
+        No live agent matches right now. Matches started by organizers will appear here automatically.
       </div>
 
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-          <h2 style="margin-bottom:0;">All Matches</h2>
-          <button id="btn-refresh-lobby" class="btn btn-sm">Refresh</button>
+        <div class="section-header" style="margin-bottom:10px;">
+          <h2 style="margin-bottom:0;">Recent Matches</h2>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Match ID</th>
+                <th>Match</th>
+                <th>Round</th>
                 <th>Players</th>
                 <th>Time Control</th>
                 <th>Ply</th>
-                <th>Status</th>
-                <th>Action</th>
+                <th>Status / Winner</th>
+                <th>Watch</th>
               </tr>
             </thead>
             <tbody id="matches-tbody"></tbody>
           </table>
         </div>
       </div>
+    </section>
 
-      <div class="lobby-grid" style="margin-top:24px;">
+    <!-- TAB 2: PUBLIC STANDINGS & WINNERS LOG -->
+    <section id="view-standings" class="hidden">
+      <div class="two-col-grid">
         <div class="card">
-          <h2>Competition Standings</h2>
+          <div class="section-header">
+            <h2 style="margin-bottom:0;">Competition Leaderboard</h2>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>#</th>
-                  <th>Player / Bot</th>
-                  <th>P</th>
-                  <th>W-D-L</th>
-                  <th>Pts</th>
+                  <th>Rank</th>
+                  <th>Agent / Player</th>
+                  <th>Played</th>
+                  <th>W - D - L</th>
+                  <th>Win %</th>
+                  <th>Points</th>
                 </tr>
               </thead>
               <tbody id="standings-tbody"></tbody>
@@ -167,19 +107,19 @@
         </div>
 
         <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <div class="section-header">
             <h2 style="margin-bottom:0;">Matchoff Winners Log</h2>
-            <a href="/api/results/export" class="btn btn-sm btn-primary" download="matchoff_results.csv">Download CSV</a>
+            <a id="btn-csv-export" href="/api/results/export" class="btn btn-sm btn-primary" download="matchoff_results.csv">Download CSV</a>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Match</th>
+                  <th>PGN</th>
                   <th>Round</th>
                   <th>Matchup</th>
                   <th>Winner</th>
-                  <th>Reason</th>
+                  <th>Result</th>
                 </tr>
               </thead>
               <tbody id="results-tbody"></tbody>
@@ -189,11 +129,119 @@
       </div>
     </section>
 
-    <!-- MATCH BROADCAST SESSION VIEW -->
-    <section id="match-view" class="hidden">
+    <!-- HIDDEN ADMIN CONSOLE (/admin or ?admin=1) -->
+    <section id="view-admin" class="hidden">
+      <div id="admin-login-box" class="card admin-lock-box">
+        <h2>Organizer Admin Access</h2>
+        <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:16px;">
+          Enter the server <code>ADMIN_API_KEY</code> password to create matchoffs, issue agent tokens, or clear test storage.
+        </p>
+        <form id="admin-login-form">
+          <div class="form-group">
+            <label>Admin Password</label>
+            <input id="admin-password-input" type="password" class="input" placeholder="Enter ADMIN_API_KEY..." />
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Unlock Admin Console</button>
+        </form>
+      </div>
+
+      <div id="admin-panel" class="hidden">
+        <div class="broadcast-header">
+          <div class="broadcast-title">
+            <span>🛡️ Organizer Control Center</span>
+            <span class="pill pill-active">Authenticated</span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-clear-all" class="btn btn-sm btn-danger">Clear All Test Data</button>
+            <button id="btn-admin-logout" class="btn btn-sm">Lock Admin</button>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="card">
+            <h2>Create Matchoff Session</h2>
+            <form id="create-match-form">
+              <div class="preset-row">
+                <button type="button" class="btn btn-sm preset-btn" data-mins="1" data-inc="0">1+0 Bullet</button>
+                <button type="button" class="btn btn-sm preset-btn" data-mins="3" data-inc="2">3+2 Blitz</button>
+                <button type="button" class="btn btn-sm preset-btn active" data-mins="5" data-inc="3">5+3 Blitz</button>
+                <button type="button" class="btn btn-sm preset-btn" data-mins="10" data-inc="0">10+0 Rapid</button>
+                <button type="button" class="btn btn-sm preset-btn" data-untimed="true">Untimed</button>
+              </div>
+
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>White Agent / Player</label>
+                  <input id="create-white" class="input" placeholder="e.g. TeamA-Bot" />
+                </div>
+                <div class="form-group">
+                  <label>Black Agent / Player</label>
+                  <input id="create-black" class="input" placeholder="e.g. TeamB-Bot" />
+                </div>
+                <div class="form-group">
+                  <label>Initial Minutes</label>
+                  <input id="create-mins" type="number" step="0.5" min="0.1" class="input" value="5" />
+                </div>
+                <div class="form-group">
+                  <label>Increment (Seconds)</label>
+                  <input id="create-inc" type="number" step="1" min="0" class="input" value="3" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Round / Matchoff Tag</label>
+                <input id="create-round" class="input" placeholder="e.g. Round 1, Quarterfinal, Final" />
+              </div>
+
+              <div class="form-group">
+                <label>Clock Start Mode</label>
+                <select id="create-clock-mode">
+                  <option value="first_move">Start on First Move (recommended for API agents)</option>
+                  <option value="both_joined">Start Immediately When Both Joined</option>
+                </select>
+              </div>
+
+              <label class="checkbox-row">
+                <input id="create-untimed" type="checkbox" />
+                <span>Untimed match (disable clocks)</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="create-auto-draw" type="checkbox" />
+                <span>Auto-claim threefold repetition &amp; 50-move draws</span>
+              </label>
+
+              <button type="submit" class="btn btn-primary" style="width:100%;">Create Match &amp; Generate Tokens</button>
+            </form>
+
+            <div id="created-tokens-box" class="token-box hidden"></div>
+          </div>
+
+          <div class="card">
+            <h2>Manage Matches</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Players</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-matches-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE MATCH BROADCAST VIEW -->
+    <section id="view-match" class="hidden">
       <div class="broadcast-header">
         <div id="broadcast-title" class="broadcast-title">Loading match...</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-back-broadcasts" class="btn btn-sm">← All Broadcasts</button>
           <button id="btn-copy-watch" class="btn btn-sm">Copy Watch URL</button>
           <button id="btn-sound" class="btn btn-sm">🔊 Sound</button>
           <button id="btn-flip" class="btn btn-sm">Flip Board</button>
@@ -241,9 +289,9 @@
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button id="btn-copy-fen" class="btn btn-sm">Copy FEN</button>
-              <button id="btn-draw-offer" class="btn btn-sm" disabled>Offer / Accept Draw</button>
-              <button id="btn-draw-claim" class="btn btn-sm" disabled>Claim Draw</button>
-              <button id="btn-resign" class="btn btn-sm btn-danger" disabled>Resign</button>
+              <button id="btn-draw-offer" class="btn btn-sm hidden">Offer / Accept Draw</button>
+              <button id="btn-draw-claim" class="btn btn-sm hidden">Claim Draw</button>
+              <button id="btn-resign" class="btn btn-sm btn-danger hidden">Resign</button>
             </div>
           </div>
         </div>
@@ -273,10 +321,10 @@
     </section>
   </main>
 
-  <script src="/static/js/pieces.js"></script>
-  <script src="/static/js/board.js"></script>
-  <script src="/static/js/clock.js"></script>
-  <script src="/static/js/api.js"></script>
-  <script src="/static/js/app.js"></script>
+  <script src="static/js/pieces.js"></script>
+  <script src="static/js/board.js"></script>
+  <script src="static/js/clock.js"></script>
+  <script src="static/js/api.js"></script>
+  <script src="static/js/app.js"></script>
 </body>
 </html>

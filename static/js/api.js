@@ -1,8 +1,23 @@
-// REST & WebSocket client for ArenaChess API
+// REST & WebSocket client supporting both Render (same-origin) and GitHub Pages (remote API)
+const DEFAULT_RENDER_API = 'https://chesspad.onrender.com';
+
+function resolveApiBase() {
+  if (window.CHESSPAD_API_URL) return window.CHESSPAD_API_URL.replace(/\/$/, '');
+  const host = window.location.hostname;
+  if (host.endsWith('github.io') || window.location.protocol === 'file:') {
+    return DEFAULT_RENDER_API;
+  }
+  return window.location.origin;
+}
+
+const API_BASE = resolveApiBase();
+
 const ApiClient = {
+  baseUrl: API_BASE,
+
   async request(path, options = {}) {
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-    const res = await fetch(path, { ...options, headers });
+    const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
     const text = await res.text();
     let data = null;
     try {
@@ -17,21 +32,32 @@ const ApiClient = {
     return data;
   },
 
+  verifyAdmin(adminKey) {
+    return this.request('/api/admin/verify', {
+      method: 'POST',
+      headers: adminKey ? { 'X-Admin-Key': adminKey } : {},
+    });
+  },
+
   listMatches() {
-    return this.request('/api/matches?limit=50');
+    return this.request('/api/matches?limit=100');
   },
 
-  getResults() {
-    return this.request('/api/results');
+  getResults(round = '') {
+    const q = round ? `?round=${encodeURIComponent(round)}` : '';
+    return this.request(`/api/results${q}`);
   },
 
-  getStandings() {
-    return this.request('/api/standings');
+  getStandings(round = '') {
+    const q = round ? `?round=${encodeURIComponent(round)}` : '';
+    return this.request(`/api/standings${q}`);
   },
 
-  createMatch(payload) {
+  createMatch(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
     return this.request('/api/matches', {
       method: 'POST',
+      headers,
       body: JSON.stringify(payload),
     });
   },
@@ -45,6 +71,19 @@ const ApiClient = {
 
   getMatch(matchId) {
     return this.request(`/api/matches/${encodeURIComponent(matchId)}`);
+  },
+
+  deleteMatch(matchId, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}`, {
+      method: 'DELETE',
+      headers,
+    });
+  },
+
+  clearAllMatches(adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/matches?confirm=true', { method: 'DELETE', headers });
   },
 
   submitMove(matchId, token, move, expectedPly = null) {
@@ -79,8 +118,8 @@ const ApiClient = {
   },
 
   connectMatchWS(matchId, onMessage, onStatus) {
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/matches/${encodeURIComponent(matchId)}`);
+    const wsBase = API_BASE.replace(/^http/, 'ws');
+    const ws = new WebSocket(`${wsBase}/ws/matches/${encodeURIComponent(matchId)}`);
     ws.onopen = () => onStatus('connected');
     ws.onclose = () => onStatus('disconnected');
     ws.onerror = () => onStatus('error');

@@ -128,7 +128,9 @@ class MatchStateResponse(BaseModel):
     white: PlayerSlot
     black: PlayerSlot
     clock: ClockSnapshot
+    board_ascii: str = ""
     legal_moves_uci: list[str]
+    legal_moves_san: list[str] = Field(default_factory=list)
     last_move: Optional[MoveRecord] = None
     moves: list[MoveRecord] = Field(default_factory=list)
     created_at_iso: str

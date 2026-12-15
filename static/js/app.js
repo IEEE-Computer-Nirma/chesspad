@@ -1,8 +1,16 @@
-// Main application controller: Live Broadcast Lobby + Spectator/Player Session
+// ArenaChess UI Controller: Public Broadcasts, Standings, Live Match & Password-Gated /admin
 (function () {
-  const lobbyView = document.getElementById('lobby-view');
-  const matchView = document.getElementById('match-view');
+  const viewBroadcasts = document.getElementById('view-broadcasts');
+  const viewStandings = document.getElementById('view-standings');
+  const viewAdmin = document.getElementById('view-admin');
+  const viewMatch = document.getElementById('view-match');
+  const navTabs = document.getElementById('main-nav-tabs');
   const wsStatusEl = document.getElementById('ws-status');
+
+  // Point external links to API_BASE (works on both GitHub Pages and Render)
+  document.getElementById('link-skill').href = `${ApiClient.baseUrl}/SKILL.md`;
+  document.getElementById('link-docs').href = `${ApiClient.baseUrl}/docs`;
+  document.getElementById('btn-csv-export').href = `${ApiClient.baseUrl}/api/results/export`;
 
   let currentMatchId = null;
   let currentState = null;
@@ -11,9 +19,19 @@
   let fallbackPollTimer = null;
   let lobbyPollId = null;
   let flipped = false;
-  let viewingPly = null; // null = live, number = historical ply
+  let viewingPly = null;
   let soundEnabled = true;
   let audioCtx = null;
+  let activeTab = 'broadcasts';
+
+  function getAdminKey() {
+    return sessionStorage.getItem('arenachess_admin_key') || '';
+  }
+
+  function setAdminKey(key) {
+    if (key) sessionStorage.setItem('arenachess_admin_key', key);
+    else sessionStorage.removeItem('arenachess_admin_key');
+  }
 
   function playMoveSound(isCheck = false) {
     if (!soundEnabled) return;
@@ -31,7 +49,7 @@
       osc.start();
       osc.stop(audioCtx.currentTime + 0.075);
     } catch {
-      // ignore audio autoplay restrictions
+      // ignore autoplay restrictions
     }
   }
 
@@ -108,30 +126,97 @@
     }
   }
 
-  function navigateToLobby() {
+  function hideAllViews() {
+    viewBroadcasts.classList.add('hidden');
+    viewStandings.classList.add('hidden');
+    viewAdmin.classList.add('hidden');
+    viewMatch.classList.add('hidden');
+  }
+
+  function updateTabButtons(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.nav-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+  }
+
+  function showTab(tab) {
     cleanupMatchConnection();
     clockTicker.stop();
     currentMatchId = null;
     currentState = null;
     viewingPly = null;
-    window.history.pushState({}, '', '/');
-    matchView.classList.add('hidden');
-    lobbyView.classList.remove('hidden');
+    hideAllViews();
+    navTabs.classList.remove('hidden');
+    updateTabButtons(tab);
+
+    if (tab === 'broadcasts') {
+      viewBroadcasts.classList.remove('hidden');
+      window.history.pushState({}, '', window.location.pathname.startsWith('/match') || window.location.pathname === '/admin' ? '/' : window.location.pathname);
+    } else if (tab === 'standings') {
+      viewStandings.classList.remove('hidden');
+    }
     wsStatusEl.className = 'pill pill-completed';
-    wsStatusEl.textContent = 'Lobby';
-    refreshLobby();
+    wsStatusEl.textContent = 'Spectator';
+    refreshData();
+  }
+
+  function showAdminView() {
+    cleanupMatchConnection();
+    clockTicker.stop();
+    currentMatchId = null;
+    currentState = null;
+    hideAllViews();
+    navTabs.classList.remove('hidden');
+    updateTabButtons('');
+    viewAdmin.classList.remove('hidden');
+    wsStatusEl.className = 'pill pill-waiting';
+    wsStatusEl.textContent = 'Admin';
+    checkAdminAuth();
+  }
+
+  async function checkAdminAuth() {
+    const loginBox = document.getElementById('admin-login-box');
+    const panel = document.getElementById('admin-panel');
+    const saved = getAdminKey();
+    try {
+      const res = await ApiClient.verifyAdmin(saved);
+      if (res.authorized) {
+        loginBox.classList.add('hidden');
+        panel.classList.remove('hidden');
+        refreshData();
+        return;
+      }
+    } catch {
+      setAdminKey('');
+    }
+    loginBox.classList.remove('hidden');
+    panel.classList.add('hidden');
+  }
+
+  function buildWatchUrl(matchId) {
+    if (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:') {
+      return `${window.location.origin}${window.location.pathname}?match=${matchId}`;
+    }
+    return `${window.location.origin}/match/${matchId}`;
   }
 
   function navigateToMatch(matchId) {
     currentMatchId = matchId;
     viewingPly = null;
-    window.history.pushState({}, '', `/match/${matchId}`);
-    lobbyView.classList.add('hidden');
-    matchView.classList.remove('hidden');
+    hideAllViews();
+    navTabs.classList.add('hidden');
+    viewMatch.classList.remove('hidden');
+
+    if (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:') {
+      window.history.pushState({}, '', `?match=${matchId}`);
+    } else {
+      window.history.pushState({}, '', `/match/${matchId}`);
+    }
     openMatchSession(matchId);
   }
 
-  async function refreshLobby() {
+  async function refreshData() {
     try {
       const [matches, standings, results] = await Promise.all([
         ApiClient.listMatches(),
@@ -139,15 +224,23 @@
         ApiClient.getResults(),
       ]);
 
-      // Live Broadcast Hero Cards
       const liveMatches = matches.filter((m) => m.status === 'active' || m.status === 'waiting');
-      const liveHero = document.getElementById('live-hero');
+      const completedMatches = matches.filter((m) => m.status === 'completed');
+
+      // Stats strip
+      document.getElementById('stat-live').textContent = liveMatches.length;
+      document.getElementById('stat-completed').textContent = completedMatches.length;
+      document.getElementById('stat-agents').textContent = standings.length;
+      document.getElementById('stat-leader').textContent = standings.length ? `${standings[0].player_name} (${standings[0].points} pts)` : '—';
+
+      // Live Cards
       const liveGrid = document.getElementById('live-cards-grid');
+      const liveEmpty = document.getElementById('live-empty');
       liveGrid.innerHTML = '';
       if (!liveMatches.length) {
-        liveHero.classList.add('hidden');
+        liveEmpty.classList.remove('hidden');
       } else {
-        liveHero.classList.remove('hidden');
+        liveEmpty.classList.add('hidden');
         for (const m of liveMatches) {
           const card = document.createElement('div');
           card.className = 'live-match-card';
@@ -177,21 +270,21 @@
         }
       }
 
-      // All Matches Table
+      // Recent Matches table
       const tbody = document.getElementById('matches-tbody');
       tbody.innerHTML = '';
       if (!matches.length) {
-        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No matches yet. Create one above!</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">No matches recorded yet.</td></tr>';
       } else {
         for (const m of matches) {
           const tr = document.createElement('tr');
           const tc = m.untimed ? 'Untimed' : `${Math.round(m.initial_ms / 60000)}+${Math.round(m.increment_ms / 1000)}`;
-          const wName = m.white.name || '<em>Open White</em>';
-          const bName = m.black.name || '<em>Open Black</em>';
+          const roundTag = m.metadata && m.metadata.round ? m.metadata.round : '-';
           const statusLabel = m.status === 'completed' ? `${m.result} (${m.winner_name || ''})` : m.status;
           tr.innerHTML = `
             <td><code>${m.match_id}</code></td>
-            <td>${wName} vs ${bName}</td>
+            <td>${roundTag}</td>
+            <td>${m.white.name || 'Open'} vs ${m.black.name || 'Open'}</td>
             <td>${tc}</td>
             <td>${m.ply}</td>
             <td><span class="pill pill-${m.status}">${statusLabel}</span></td>
@@ -202,26 +295,28 @@
         }
       }
 
-      // Standings
+      // Standings table
       const stBody = document.getElementById('standings-tbody');
       stBody.innerHTML = '';
       if (!standings.length) {
-        stBody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
+        stBody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
       } else {
         standings.forEach((s, idx) => {
+          const medal = idx === 0 ? '🥇 ' : idx === 1 ? '🥈 ' : idx === 2 ? '🥉 ' : '';
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td>${idx + 1}</td>
+            <td>${medal}${idx + 1}</td>
             <td><strong>${s.player_name}</strong></td>
             <td>${s.played}</td>
-            <td>${s.wins}-${s.draws}-${s.losses}</td>
-            <td><strong>${s.points}</strong></td>
+            <td>${s.wins} - ${s.draws} - ${s.losses}</td>
+            <td>${s.win_rate}%</td>
+            <td><strong style="color:var(--green);">${s.points}</strong></td>
           `;
           stBody.appendChild(tr);
         });
       }
 
-      // Results Log
+      // Results log
       const resBody = document.getElementById('results-tbody');
       resBody.innerHTML = '';
       if (!results.length) {
@@ -230,7 +325,7 @@
         for (const r of results) {
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td><a href="/api/matches/${r.match_id}/pgn" target="_blank" style="color:#93c5fd;"><code>${r.match_id}</code></a></td>
+            <td><a href="${ApiClient.baseUrl}/api/matches/${r.match_id}/pgn" target="_blank" style="color:#93c5fd;"><code>${r.match_id}</code></a></td>
             <td>${r.round || '-'}</td>
             <td>${r.white_name} vs ${r.black_name}</td>
             <td><strong style="color:var(--green);">${r.winner_name || r.result}</strong></td>
@@ -239,8 +334,37 @@
           resBody.appendChild(tr);
         }
       }
+
+      // Admin Matches table
+      const admBody = document.getElementById('admin-matches-tbody');
+      if (admBody) {
+        admBody.innerHTML = '';
+        for (const m of matches) {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><code>${m.match_id}</code></td>
+            <td>${m.white.name || 'Open'} vs ${m.black.name || 'Open'}</td>
+            <td><span class="pill pill-${m.status}">${m.status}</span></td>
+            <td style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-primary btn-watch">Watch</button>
+              <button class="btn btn-sm btn-danger btn-del">Delete</button>
+            </td>
+          `;
+          tr.querySelector('.btn-watch').onclick = () => navigateToMatch(m.match_id);
+          tr.querySelector('.btn-del').onclick = async () => {
+            if (!confirm(`Delete match ${m.match_id}?`)) return;
+            try {
+              await ApiClient.deleteMatch(m.match_id, getAdminKey());
+              refreshData();
+            } catch (err) {
+              alert(err.message);
+            }
+          };
+          admBody.appendChild(tr);
+        }
+      }
     } catch (err) {
-      console.error('Lobby refresh error:', err);
+      console.error('Data refresh error:', err);
     }
   }
 
@@ -285,12 +409,11 @@
       applyMatchState(state, false);
     } catch (err) {
       alert(`Could not load match: ${err.message}`);
-      navigateToLobby();
+      showTab('broadcasts');
       return;
     }
 
     connectWS(matchId);
-    // Lightweight fallback poll every 4s in case WebSocket proxies drop idle connections
     fallbackPollTimer = setInterval(async () => {
       if (currentMatchId !== matchId) return;
       try {
@@ -324,10 +447,8 @@
   function applyMatchState(state, playSound = false) {
     currentState = state;
     clockTicker.sync(state.clock);
-
     if (playSound) playMoveSound(state.in_check);
 
-    // Determine FEN to show (live vs replay scrubbing)
     let displayFen = state.fen;
     let displayLastMove = state.last_move;
     let displayInCheck = state.in_check;
@@ -351,19 +472,16 @@
       }
     }
 
-    const tokens = loadMatchTokens(state.match_id);
     const isMyTurn = isLiveView && state.status === 'active' && Boolean(getActiveTurnToken(state));
     boardUI.state = state;
     boardUI.renderFen(displayFen, displayLastMove, isMyTurn, displayInCheck, displayTurn);
 
-    // Broadcast Header
     const roundBadge = state.metadata && state.metadata.round
       ? `<span class="pill pill-round">${state.metadata.round}</span>`
       : '';
     document.getElementById('broadcast-title').innerHTML =
       `<span>Match <code>${state.match_id}</code></span>${roundBadge}<span>${state.white.name || 'Open'} vs ${state.black.name || 'Open'}</span>`;
 
-    // Player bars + Material / Captured pieces
     const topSide = flipped ? 'white' : 'black';
     const botSide = flipped ? 'black' : 'white';
     const topSlot = state[topSide];
@@ -389,7 +507,6 @@
       botSide === 'white' ? mat.whiteAdv : mat.blackAdv
     );
 
-    // Status banner
     const banner = document.getElementById('match-status-banner');
     let statusText = '';
     if (!isLiveView) {
@@ -405,20 +522,20 @@
     }
     banner.innerHTML = `<span>${statusText}</span><span class="pill pill-${state.status}">${state.status}</span>`;
 
-    // Action buttons
     const hasPlayerToken = Boolean(getAnyPlayerToken(state));
+    ['btn-resign', 'btn-draw-offer', 'btn-draw-claim'].forEach((id) => {
+      document.getElementById(id).classList.toggle('hidden', !hasPlayerToken);
+    });
     document.getElementById('btn-resign').disabled = !(state.status === 'active' && hasPlayerToken);
     document.getElementById('btn-draw-offer').disabled = !(state.status === 'active' && hasPlayerToken);
     document.getElementById('btn-draw-claim').disabled = !(state.status === 'active' && hasPlayerToken && state.can_claim_draw);
 
-    // Replay buttons
     const activePly = isLiveView ? state.ply : viewingPly;
     document.getElementById('btn-nav-start').disabled = activePly === 0;
     document.getElementById('btn-nav-prev').disabled = activePly === 0;
     document.getElementById('btn-nav-next').disabled = isLiveView;
     document.getElementById('btn-nav-live').disabled = isLiveView;
 
-    // Moves list (clickable for replay)
     const movesEl = document.getElementById('moves-list');
     movesEl.innerHTML = '';
     for (let i = 0; i < state.moves.length; i += 2) {
@@ -445,23 +562,61 @@
     }
     if (isLiveView) movesEl.scrollTop = movesEl.scrollHeight;
 
-    // API Quickstart Snippet
-    const origin = window.location.origin;
+    const tokens = loadMatchTokens(state.match_id);
     const sampleToken = tokens.white_token || tokens.black_token || '<PLAYER_TOKEN>';
     document.getElementById('api-snippet').textContent =
 `# Wait for turn (Long-Poll):
-curl "${origin}/api/matches/${state.match_id}/wait?since_ply=${state.ply}&timeout=25"
+curl "${ApiClient.baseUrl}/api/matches/${state.match_id}/wait?since_ply=${state.ply}&timeout=25"
 
 # Submit move:
-curl -X POST "${origin}/api/matches/${state.match_id}/moves" \\
+curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   -H "Authorization: Bearer ${sampleToken}" \\
   -H "Content-Type: application/json" \\
-  -d '{"move": "e2e4", "expected_ply": ${state.ply}}'
+  -d '{"move": "e2e4", "expected_ply": ${state.ply}}'`;
 
-# WebSocket: ${origin.replace('http', 'ws')}/ws/matches/${state.match_id}`;
-
-    document.getElementById('btn-pgn-download').href = `/api/matches/${state.match_id}/pgn`;
+    document.getElementById('btn-pgn-download').href = `${ApiClient.baseUrl}/api/matches/${state.match_id}/pgn`;
   }
+
+  // Event Listeners
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.addEventListener('click', () => showTab(btn.dataset.tab));
+  });
+
+  document.getElementById('nav-home').onclick = (e) => {
+    e.preventDefault();
+    showTab('broadcasts');
+  };
+  document.getElementById('btn-back-broadcasts').onclick = () => showTab('broadcasts');
+  document.getElementById('btn-refresh-broadcasts').onclick = () => refreshData();
+
+  // Admin Login / Logout
+  document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const key = document.getElementById('admin-password-input').value.trim();
+    try {
+      await ApiClient.verifyAdmin(key);
+      setAdminKey(key);
+      document.getElementById('admin-password-input').value = '';
+      checkAdminAuth();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  document.getElementById('btn-admin-logout').onclick = () => {
+    setAdminKey('');
+    checkAdminAuth();
+  };
+
+  document.getElementById('btn-clear-all').onclick = async () => {
+    if (!confirm('Clear ALL matches, standings, and winner logs from storage?')) return;
+    try {
+      await ApiClient.clearAllMatches(getAdminKey());
+      refreshData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
 
   // Preset buttons
   document.querySelectorAll('.preset-btn').forEach((btn) => {
@@ -479,7 +634,7 @@ curl -X POST "${origin}/api/matches/${state.match_id}/moves" \\
     });
   });
 
-  // Create Match form
+  // Admin Create Match
   document.getElementById('create-match-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const untimed = document.getElementById('create-untimed').checked;
@@ -498,44 +653,27 @@ curl -X POST "${origin}/api/matches/${state.match_id}/moves" \\
     };
 
     try {
-      const res = await ApiClient.createMatch(payload);
+      const res = await ApiClient.createMatch(payload, getAdminKey());
       saveMatchTokens(res.match.match_id, {
         admin_token: res.admin_token,
         white_token: res.white_token,
         black_token: res.black_token,
       });
 
+      const watchUrl = buildWatchUrl(res.match.match_id);
       const out = document.getElementById('created-tokens-box');
       out.classList.remove('hidden');
       out.innerHTML = `
         <div class="token-row"><strong>Match ID:</strong> <span>${res.match.match_id}</span></div>
+        <div class="token-row"><span>Watch URL:</span><span class="token-val">${watchUrl}</span></div>
         ${res.white_token ? `<div class="token-row"><span>White Token:</span><span class="token-val">${res.white_token}</span></div>` : ''}
         ${res.black_token ? `<div class="token-row"><span>Black Token:</span><span class="token-val">${res.black_token}</span></div>` : ''}
-        <div class="token-row"><span>Admin Token:</span><span class="token-val">${res.admin_token}</span></div>
         <div style="margin-top:10px;display:flex;gap:8px;">
           <button type="button" class="btn btn-sm btn-primary" id="btn-open-created">Open Live Broadcast</button>
         </div>
       `;
       document.getElementById('btn-open-created').onclick = () => navigateToMatch(res.match.match_id);
-      refreshLobby();
-    } catch (err) {
-      alert(err.message);
-    }
-  });
-
-  // Join Match form
-  document.getElementById('join-match-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const matchId = document.getElementById('join-match-id').value.trim();
-    const playerName = document.getElementById('join-player-name').value.trim();
-    const side = document.getElementById('join-side').value;
-    if (!matchId || !playerName) return;
-
-    try {
-      const res = await ApiClient.joinMatch(matchId, { player_name: playerName, side });
-      const tokUpdate = res.side === 'white' ? { white_token: res.player_token } : { black_token: res.player_token };
-      saveMatchTokens(matchId, tokUpdate);
-      navigateToMatch(matchId);
+      refreshData();
     } catch (err) {
       alert(err.message);
     }
@@ -555,7 +693,7 @@ curl -X POST "${origin}/api/matches/${state.match_id}/moves" \\
 
   document.getElementById('btn-copy-watch').onclick = () => {
     if (!currentState) return;
-    navigator.clipboard.writeText(window.location.href);
+    navigator.clipboard.writeText(buildWatchUrl(currentState.match_id));
     const btn = document.getElementById('btn-copy-watch');
     btn.textContent = 'Copied!';
     setTimeout(() => { btn.textContent = 'Copy Watch URL'; }, 1500);
@@ -637,21 +775,20 @@ curl -X POST "${origin}/api/matches/${state.match_id}/moves" \\
     applyMatchState(currentState, false);
   };
 
-  document.getElementById('nav-home').onclick = (e) => {
-    e.preventDefault();
-    navigateToLobby();
-  };
-  document.getElementById('btn-lobby').onclick = () => navigateToLobby();
-  document.getElementById('btn-refresh-lobby').onclick = () => refreshLobby();
-
-  // Initial route check
+  // Initial route resolution (supports Render paths and GitHub Pages ?match= / ?admin=1)
+  const params = new URLSearchParams(window.location.search);
   const pathMatch = window.location.pathname.match(/^\/match\/([A-Za-z0-9_-]+)/);
-  if (pathMatch) {
+  if (params.get('match')) {
+    navigateToMatch(params.get('match'));
+  } else if (pathMatch) {
     navigateToMatch(pathMatch[1]);
+  } else if (params.get('admin') === '1' || window.location.pathname === '/admin') {
+    showAdminView();
   } else {
-    refreshLobby();
-    lobbyPollId = setInterval(() => {
-      if (!currentMatchId) refreshLobby();
-    }, 3000);
+    showTab('broadcasts');
   }
+
+  lobbyPollId = setInterval(() => {
+    if (!currentMatchId) refreshData();
+  }, 4000);
 })();

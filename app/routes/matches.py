@@ -42,8 +42,48 @@ async def list_matches(
     return manager.list_matches(status=status, limit=limit)
 
 
+@router.delete("", summary="Clear all matches, logs, and standings")
+async def clear_all_matches(
+    request: Request,
+    confirm: bool = Query(default=False, description="Must be true to clear all match data."),
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    if not confirm:
+        from app.engine import EngineError
+        raise EngineError("CONFIRM_REQUIRED", "Pass ?confirm=true to clear all matches and logs.", status_code=400)
+    token = x_admin_key.strip() if x_admin_key else _extract_token(authorization, None)
+    manager = request.app.state.manager
+    return await manager.clear_all_matches(token)
+
+
+@router.delete("/{match_id}", summary="Delete a single match from logs and storage")
+async def delete_match(
+    request: Request,
+    match_id: str,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    token = x_admin_key.strip() if x_admin_key else _extract_token(authorization, None)
+    manager = request.app.state.manager
+    return await manager.delete_match(match_id, token)
+
+
 @router.post("", response_model=CreateMatchResponse, status_code=201, summary="Create a new match session")
-async def create_match(request: Request, body: CreateMatchRequest) -> CreateMatchResponse:
+async def create_match(
+    request: Request,
+    body: CreateMatchRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> CreateMatchResponse:
+    from app.config import settings
+    from app.engine import EngineError
+    import secrets
+
+    if settings.admin_api_key:
+        provided = x_admin_key.strip() if x_admin_key else _extract_token(authorization, None)
+        if not (provided and secrets.compare_digest(provided, settings.admin_api_key)):
+            raise EngineError("UNAUTHORIZED", "Valid ADMIN_API_KEY required to create matches.", status_code=401)
     manager = request.app.state.manager
     return await manager.create_match(body)
 

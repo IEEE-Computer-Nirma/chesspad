@@ -33,6 +33,14 @@ async def test_health_and_ui_routes(client: httpx.AsyncClient):
     assert r_ui.status_code == 200
     assert "ArenaChess" in r_ui.text
 
+    r_admin = await client.get("/admin")
+    assert r_admin.status_code == 200
+    assert "Organizer Admin Access" in r_admin.text
+
+    r_verify = await client.post("/api/admin/verify")
+    assert r_verify.status_code == 200
+    assert r_verify.json()["authorized"] is True
+
     r_skill = await client.get("/SKILL.md")
     assert r_skill.status_code == 200
     assert "chesspad-matchup" in r_skill.text
@@ -194,3 +202,17 @@ async def test_competition_results_standings_and_csv(client: httpx.AsyncClient):
     assert csv_res.status_code == 200
     assert "AlphaBot" in csv_res.text
     assert "matchoff_results.csv" in csv_res.headers.get("content-disposition", "")
+
+    # Verify board_ascii and legal_moves_san for LLM agents
+    state_res = (await client.get(f"/api/matches/{mid}")).json()
+    assert "board_ascii" in state_res and "K" in state_res["board_ascii"]
+    assert isinstance(state_res["legal_moves_san"], list)
+
+    # Clear all test data
+    bad_clear = await client.delete("/api/matches")
+    assert bad_clear.status_code == 400
+    clear_res = await client.delete("/api/matches?confirm=true")
+    assert clear_res.status_code == 200
+    assert clear_res.json()["cleared"] == 1
+    assert (await client.get("/api/matches")).json() == []
+    assert (await client.get("/api/standings")).json() == []

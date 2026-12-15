@@ -184,3 +184,13 @@ class MatchStorage:
                 item["moves"] = [dict(m) for m in mv_rows]
                 result.append(item)
             return result
+
+    def delete_match(self, match_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM moves WHERE match_id = ?", (match_id,))
+            conn.execute("DELETE FROM matches WHERE match_id = ?", (match_id,))
+
+    def clear_all(self) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM moves")
+            conn.execute("DELETE FROM matches")

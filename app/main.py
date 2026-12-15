@@ -65,6 +65,7 @@ app.include_router(ws_router)
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/match/static", StaticFiles(directory=str(STATIC_DIR)), name="match_static")
 
 
 @app.get("/health", tags=["System"])
@@ -85,6 +86,11 @@ async def serve_index() -> FileResponse:
 
 @app.get("/match/{match_id}", include_in_schema=False)
 async def serve_match_page(match_id: str) -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/admin", include_in_schema=False)
+async def serve_admin_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 

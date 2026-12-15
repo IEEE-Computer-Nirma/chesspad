@@ -6,12 +6,31 @@ import csv
 import io
 from typing import Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import PlainTextResponse
 
+from app.config import settings
+from app.engine import EngineError
 from app.models import MatchResultLogEntry, StandingEntry
 
 router = APIRouter(prefix="/api", tags=["Competition"])
+
+
+@router.post("/admin/verify", summary="Verify organizer admin password")
+async def verify_admin_key(
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    import secrets
+
+    if not settings.admin_api_key:
+        return {"authorized": True, "password_configured": False}
+    provided = x_admin_key.strip() if x_admin_key else None
+    if not provided and authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not (provided and secrets.compare_digest(provided, settings.admin_api_key)):
+        raise EngineError("UNAUTHORIZED", "Invalid admin password.", status_code=401)
+    return {"authorized": True, "password_configured": True}
 
 
 @router.get("/results", response_model=list[MatchResultLogEntry], summary="List completed matchoff results")

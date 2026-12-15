@@ -82,6 +82,12 @@ class ChessEngine:
     def legal_moves_uci(self) -> list[str]:
         return [m.uci() for m in self.board.legal_moves]
 
+    def legal_moves_san(self) -> list[str]:
+        return [self.board.san(m) for m in self.board.legal_moves]
+
+    def board_ascii(self) -> str:
+        return str(self.board)
+
     def can_claim_draw(self) -> bool:
         return self.board.can_claim_threefold_repetition() or self.board.can_claim_fifty_moves()
 

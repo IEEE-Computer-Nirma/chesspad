@@ -22,6 +22,7 @@ class Settings:
     max_increment_ms: int = 300_000   # 5 minutes
     max_long_poll_timeout: float = 30.0
     max_active_matches: int = int(os.getenv("MAX_ACTIVE_MATCHES", "500"))
+    admin_api_key: str = os.getenv("ADMIN_API_KEY", "").strip()
     cors_origins: tuple[str, ...] = tuple(
         origin.strip()
         for origin in os.getenv("CORS_ORIGINS", "*").split(",")

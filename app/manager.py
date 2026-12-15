@@ -133,7 +133,9 @@ class MatchSession:
             white=PlayerSlot(name=self.white_name, joined=self.white_joined),
             black=PlayerSlot(name=self.black_name, joined=self.black_joined),
             clock=clock_snap,
+            board_ascii=self.engine.board_ascii(),
             legal_moves_uci=[] if is_finished else self.engine.legal_moves_uci(),
+            legal_moves_san=[] if is_finished else self.engine.legal_moves_san(),
             last_move=self.moves[-1] if self.moves else None,
             moves=list(self.moves) if include_moves else [],
             created_at_iso=self.created_at_iso,
@@ -242,6 +244,49 @@ class MatchManager:
         for session in self.sessions.values():
             if session.timeout_task and not session.timeout_task.done():
                 session.timeout_task.cancel()
+
+    async def delete_match(self, match_id: str, token: Optional[str]) -> dict:
+        session = self.get_session(match_id)
+        if settings.admin_api_key:
+            is_server_admin = bool(token and secrets.compare_digest(token, settings.admin_api_key))
+            if not (is_server_admin or session.is_admin(token)):
+                raise EngineError("UNAUTHORIZED", "Valid admin token or ADMIN_API_KEY required.", status_code=401)
+        elif token is not None and not session.is_admin(token):
+            raise EngineError("UNAUTHORIZED", "Invalid admin token.", status_code=401)
+
+        async with session.lock:
+            self._cancel_timeout(session)
+            session.clock.stop()
+            for ws in list(session.websockets):
+                try:
+                    await ws.close(code=1000, reason="Match deleted")
+                except Exception:
+                    pass
+            session.websockets.clear()
+
+        self.sessions.pop(match_id, None)
+        self.storage.delete_match(match_id)
+        return {"deleted": match_id}
+
+    async def clear_all_matches(self, token: Optional[str]) -> dict:
+        if settings.admin_api_key:
+            if not (token and secrets.compare_digest(token, settings.admin_api_key)):
+                raise EngineError("UNAUTHORIZED", "Valid ADMIN_API_KEY required to clear all matches.", status_code=401)
+
+        count = len(self.sessions)
+        for session in list(self.sessions.values()):
+            self._cancel_timeout(session)
+            session.clock.stop()
+            for ws in list(session.websockets):
+                try:
+                    await ws.close(code=1000, reason="Server data cleared")
+                except Exception:
+                    pass
+            session.websockets.clear()
+
+        self.sessions.clear()
+        self.storage.clear_all()
+        return {"cleared": count}
 
     def get_session(self, match_id: str) -> MatchSession:
         session = self.sessions.get(match_id)

@@ -52,7 +52,9 @@ Use this skill to play or manage live chess matches through the ChessPad REST + 
    - `status`: `"waiting" | "active" | "completed" | "aborted"`
    - `turn`: `"white" | "black"`
    - `fen`: current board FEN
+   - `board_ascii`: 8x8 ASCII chessboard diagram (great for LLM agents without a chess library)
    - `legal_moves_uci`: list of all legal UCI moves (e.g., `["e2e4", "g1f3", ...]`)
+   - `legal_moves_san`: list of all legal SAN moves (e.g., `["e4", "Nf3", ...]`)
    - `clock`: `white_ms`, `black_ms`, `running`, `active_side`
    - `draw_offered_by`: `"white" | "black" | null`
 3. **Submit your move** when `turn == your_side`:
