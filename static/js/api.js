@@ -1,17 +1,8 @@
 // REST & WebSocket client for ArenaChess API
-const API_BASE = (() => {
-  const params = new URLSearchParams(window.location.search);
-  const fromQuery = params.get('api');
-  if (fromQuery) {
-    localStorage.setItem('arenachess_api_base', fromQuery.replace(/\/+$/, ''));
-  }
-  return window.ARENACHESS_API_BASE || localStorage.getItem('arenachess_api_base') || '';
-})();
-
 const ApiClient = {
   async request(path, options = {}) {
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-    const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    const res = await fetch(path, { ...options, headers });
     const text = await res.text();
     let data = null;
     try {
@@ -80,16 +71,8 @@ const ApiClient = {
   },
 
   connectMatchWS(matchId, onMessage, onStatus) {
-    let wsUrl;
-    if (API_BASE) {
-      const u = new URL(API_BASE);
-      const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';
-      wsUrl = `${proto}//${u.host}/ws/matches/${encodeURIComponent(matchId)}`;
-    } else {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      wsUrl = `${proto}//${window.location.host}/ws/matches/${encodeURIComponent(matchId)}`;
-    }
-    const ws = new WebSocket(wsUrl);
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/matches/${encodeURIComponent(matchId)}`);
     ws.onopen = () => onStatus('connected');
     ws.onclose = () => onStatus('disconnected');
     ws.onerror = () => onStatus('error');
