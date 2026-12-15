@@ -1,0 +1,168 @@
+"""Pydantic request, response, and domain models for the Chess Matchup API."""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class MatchStatus(str, Enum):
+    WAITING = "waiting"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    ABORTED = "aborted"
+
+
+class TerminationReason(str, Enum):
+    CHECKMATE = "checkmate"
+    STALEMATE = "stalemate"
+    INSUFFICIENT_MATERIAL = "insufficient_material"
+    THREEFOLD_REPETITION = "threefold_repetition"
+    FIVEFOLD_REPETITION = "fivefold_repetition"
+    FIFTY_MOVES = "fifty_moves"
+    SEVENTYFIVE_MOVES = "seventyfive_moves"
+    TIMEOUT = "timeout"
+    TIMEOUT_INSUFFICIENT_MATERIAL = "timeout_insufficient_material"
+    RESIGNATION = "resignation"
+    AGREEMENT = "agreement"
+    ABORTED = "aborted"
+
+
+class ClockStartMode(str, Enum):
+    FIRST_MOVE = "first_move"
+    BOTH_JOINED = "both_joined"
+
+
+class ErrorResponse(BaseModel):
+    code: str
+    message: str
+    detail: Optional[dict] = None
+
+
+class CreateMatchRequest(BaseModel):
+    white_name: Optional[str] = Field(default=None, max_length=64, description="White player or bot name. Leave empty for open seat.")
+    black_name: Optional[str] = Field(default=None, max_length=64, description="Black player or bot name. Leave empty for open seat.")
+    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000, description="Initial clock per side in milliseconds (0 = unlimited if untimed=true).")
+    increment_ms: int = Field(default=3_000, ge=0, le=300_000, description="Fischer increment per move in milliseconds.")
+    untimed: bool = Field(default=False, description="If true, clocks are disabled.")
+    start_fen: Optional[str] = Field(default=None, description="Optional custom starting FEN.")
+    clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE, description="When the clock begins ticking.")
+    auto_claim_draw: bool = Field(default=False, description="Automatically draw on 3-fold repetition or 50-move rule.")
+    metadata: Optional[dict] = Field(default=None, description="Optional arbitrary match metadata (e.g. tournament_id, model names).")
+
+    @field_validator("white_name", "black_name")
+    @classmethod
+    def strip_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned if cleaned else None
+
+
+class JoinMatchRequest(BaseModel):
+    player_name: str = Field(..., min_length=1, max_length=64, description="Display name of the joining player or bot.")
+    side: Literal["white", "black", "random"] = Field(default="random", description="Requested side.")
+
+    @field_validator("player_name")
+    @classmethod
+    def strip_player_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("player_name cannot be empty")
+        return cleaned
+
+
+class MoveRequest(BaseModel):
+    move: str = Field(..., min_length=2, max_length=10, description="Move in UCI (e.g. e2e4, e7e8q) or SAN (e.g. Nf3, O-O).")
+    expected_ply: Optional[int] = Field(default=None, ge=0, description="Optional optimistic concurrency check against current ply.")
+
+
+class MoveRecord(BaseModel):
+    ply: int
+    move_number: int
+    side: Literal["white", "black"]
+    uci: str
+    san: str
+    fen_after: str
+    elapsed_ms: int
+    clock_after_ms: Optional[int]
+    timestamp_iso: str
+
+
+class ClockSnapshot(BaseModel):
+    untimed: bool
+    initial_ms: int
+    increment_ms: int
+    white_ms: int
+    black_ms: int
+    running: bool
+    active_side: Optional[Literal["white", "black"]] = None
+    server_monotonic_ms: int
+
+
+class PlayerSlot(BaseModel):
+    name: Optional[str] = None
+    joined: bool = False
+
+
+class MatchStateResponse(BaseModel):
+    match_id: str
+    status: MatchStatus
+    result: Optional[Literal["1-0", "0-1", "1/2-1/2", "*"]] = "*"
+    winner: Optional[Literal["white", "black", "draw"]] = None
+    termination: Optional[TerminationReason] = None
+    turn: Literal["white", "black"]
+    ply: int
+    fullmove_number: int
+    fen: str
+    start_fen: str
+    in_check: bool
+    is_checkmate: bool
+    is_stalemate: bool
+    can_claim_draw: bool
+    draw_offered_by: Optional[Literal["white", "black"]] = None
+    clock_start_mode: ClockStartMode
+    auto_claim_draw: bool
+    white: PlayerSlot
+    black: PlayerSlot
+    clock: ClockSnapshot
+    legal_moves_uci: list[str]
+    last_move: Optional[MoveRecord] = None
+    moves: list[MoveRecord] = Field(default_factory=list)
+    created_at_iso: str
+    updated_at_iso: str
+    metadata: Optional[dict] = None
+
+
+class CreateMatchResponse(BaseModel):
+    match: MatchStateResponse
+    admin_token: str
+    white_token: Optional[str] = None
+    black_token: Optional[str] = None
+
+
+class JoinMatchResponse(BaseModel):
+    match: MatchStateResponse
+    side: Literal["white", "black"]
+    player_token: str
+
+
+class MatchSummaryResponse(BaseModel):
+    match_id: str
+    status: MatchStatus
+    result: Optional[Literal["1-0", "0-1", "1/2-1/2", "*"]] = "*"
+    winner: Optional[Literal["white", "black", "draw"]] = None
+    termination: Optional[TerminationReason] = None
+    turn: Literal["white", "black"]
+    ply: int
+    white: PlayerSlot
+    black: PlayerSlot
+    untimed: bool
+    initial_ms: int
+    increment_ms: int
+    white_ms: int
+    black_ms: int
+    created_at_iso: str
+    updated_at_iso: str

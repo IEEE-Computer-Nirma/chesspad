@@ -1,0 +1,186 @@
+"""SQLite WAL-mode persistence for chess matches and move history."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Optional
+
+from app.models import MatchStateResponse, MoveRecord
+
+
+class MatchStorage:
+    """Lightweight synchronous SQLite store (WAL mode) for match durability."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS matches (
+                    match_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    result TEXT,
+                    winner TEXT,
+                    termination TEXT,
+                    turn TEXT NOT NULL,
+                    ply INTEGER NOT NULL,
+                    fen TEXT NOT NULL,
+                    start_fen TEXT NOT NULL,
+                    white_name TEXT,
+                    black_name TEXT,
+                    white_joined INTEGER NOT NULL,
+                    black_joined INTEGER NOT NULL,
+                    white_token TEXT,
+                    black_token TEXT,
+                    admin_token TEXT NOT NULL,
+                    untimed INTEGER NOT NULL,
+                    initial_ms INTEGER NOT NULL,
+                    increment_ms INTEGER NOT NULL,
+                    white_ms INTEGER NOT NULL,
+                    black_ms INTEGER NOT NULL,
+                    clock_start_mode TEXT NOT NULL,
+                    auto_claim_draw INTEGER NOT NULL,
+                    draw_offered_by TEXT,
+                    metadata_json TEXT,
+                    created_at_iso TEXT NOT NULL,
+                    updated_at_iso TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS moves (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    match_id TEXT NOT NULL,
+                    ply INTEGER NOT NULL,
+                    move_number INTEGER NOT NULL,
+                    side TEXT NOT NULL,
+                    uci TEXT NOT NULL,
+                    san TEXT NOT NULL,
+                    fen_after TEXT NOT NULL,
+                    elapsed_ms INTEGER NOT NULL,
+                    clock_after_ms INTEGER,
+                    timestamp_iso TEXT NOT NULL,
+                    UNIQUE(match_id, ply)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_matches_updated ON matches(updated_at_iso DESC);
+                CREATE INDEX IF NOT EXISTS idx_moves_match ON moves(match_id, ply);
+                """
+            )
+
+    def save_match(
+        self,
+        state: MatchStateResponse,
+        *,
+        admin_token: str,
+        white_token: Optional[str],
+        black_token: Optional[str],
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO matches (
+                    match_id, status, result, winner, termination, turn, ply, fen, start_fen,
+                    white_name, black_name, white_joined, black_joined,
+                    white_token, black_token, admin_token,
+                    untimed, initial_ms, increment_ms, white_ms, black_ms,
+                    clock_start_mode, auto_claim_draw, draw_offered_by, metadata_json,
+                    created_at_iso, updated_at_iso
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(match_id) DO UPDATE SET
+                    status=excluded.status,
+                    result=excluded.result,
+                    winner=excluded.winner,
+                    termination=excluded.termination,
+                    turn=excluded.turn,
+                    ply=excluded.ply,
+                    fen=excluded.fen,
+                    white_name=excluded.white_name,
+                    black_name=excluded.black_name,
+                    white_joined=excluded.white_joined,
+                    black_joined=excluded.black_joined,
+                    white_token=excluded.white_token,
+                    black_token=excluded.black_token,
+                    white_ms=excluded.white_ms,
+                    black_ms=excluded.black_ms,
+                    draw_offered_by=excluded.draw_offered_by,
+                    updated_at_iso=excluded.updated_at_iso
+                """,
+                (
+                    state.match_id,
+                    state.status.value,
+                    state.result,
+                    state.winner,
+                    state.termination.value if state.termination else None,
+                    state.turn,
+                    state.ply,
+                    state.fen,
+                    state.start_fen,
+                    state.white.name,
+                    state.black.name,
+                    1 if state.white.joined else 0,
+                    1 if state.black.joined else 0,
+                    white_token,
+                    black_token,
+                    admin_token,
+                    1 if state.clock.untimed else 0,
+                    state.clock.initial_ms,
+                    state.clock.increment_ms,
+                    state.clock.white_ms,
+                    state.clock.black_ms,
+                    state.clock_start_mode.value,
+                    1 if state.auto_claim_draw else 0,
+                    state.draw_offered_by,
+                    json.dumps(state.metadata) if state.metadata is not None else None,
+                    state.created_at_iso,
+                    state.updated_at_iso,
+                ),
+            )
+
+    def save_move(self, match_id: str, move: MoveRecord) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO moves (
+                    match_id, ply, move_number, side, uci, san, fen_after,
+                    elapsed_ms, clock_after_ms, timestamp_iso
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    match_id,
+                    move.ply,
+                    move.move_number,
+                    move.side,
+                    move.uci,
+                    move.san,
+                    move.fen_after,
+                    move.elapsed_ms,
+                    move.clock_after_ms,
+                    move.timestamp_iso,
+                ),
+            )
+
+    def load_all_matches(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM matches ORDER BY updated_at_iso DESC LIMIT 200").fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                mv_rows = conn.execute(
+                    "SELECT * FROM moves WHERE match_id = ? ORDER BY ply ASC",
+                    (item["match_id"],),
+                ).fetchall()
+                item["moves"] = [dict(m) for m in mv_rows]
+                result.append(item)
+            return result

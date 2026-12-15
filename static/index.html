@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ArenaChess — API Matchup & Live Session</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" id="nav-home" class="brand">
+      <span>♔ ArenaChess</span>
+      <span class="brand-badge">API MATCHUP</span>
+    </a>
+    <div class="nav-actions">
+      <span id="ws-status" class="pill pill-completed">Lobby</span>
+      <button id="btn-lobby" class="btn btn-sm">Lobby</button>
+      <a href="/docs" target="_blank" class="btn btn-sm">Swagger API Docs</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- LOBBY VIEW -->
+    <section id="lobby-view">
+      <div class="lobby-grid">
+        <div class="card">
+          <h2>Create Chess Match Session</h2>
+          <form id="create-match-form">
+            <div class="preset-row">
+              <button type="button" class="btn btn-sm preset-btn" data-mins="1" data-inc="0">1+0 Bullet</button>
+              <button type="button" class="btn btn-sm preset-btn" data-mins="3" data-inc="2">3+2 Blitz</button>
+              <button type="button" class="btn btn-sm preset-btn active" data-mins="5" data-inc="3">5+3 Blitz</button>
+              <button type="button" class="btn btn-sm preset-btn" data-mins="10" data-inc="0">10+0 Rapid</button>
+              <button type="button" class="btn btn-sm preset-btn" data-untimed="true">Untimed</button>
+            </div>
+
+            <div class="form-grid">
+              <div class="form-group">
+                <label>White Name (leave blank for open API slot)</label>
+                <input id="create-white" class="input" placeholder="e.g. Bot-Alpha" />
+              </div>
+              <div class="form-group">
+                <label>Black Name (leave blank for open API slot)</label>
+                <input id="create-black" class="input" placeholder="e.g. Bot-Beta" />
+              </div>
+              <div class="form-group">
+                <label>Initial Minutes</label>
+                <input id="create-mins" type="number" step="0.5" min="0.1" class="input" value="5" />
+              </div>
+              <div class="form-group">
+                <label>Increment (Seconds)</label>
+                <input id="create-inc" type="number" step="1" min="0" class="input" value="3" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>Clock Start Mode</label>
+              <select id="create-clock-mode">
+                <option value="first_move">Start on First Move (recommended for API bots)</option>
+                <option value="both_joined">Start Immediately When Both Joined</option>
+              </select>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="create-untimed" type="checkbox" />
+              <span>Untimed match (disable clocks)</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="create-auto-draw" type="checkbox" />
+              <span>Auto-claim threefold repetition &amp; 50-move draws</span>
+            </label>
+
+            <button type="submit" class="btn btn-primary" style="width:100%;">Create Match Session</button>
+          </form>
+
+          <div id="created-tokens-box" class="token-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <h2>Join Open Match Slot</h2>
+          <form id="join-match-form">
+            <div class="form-group">
+              <label>Match ID</label>
+              <input id="join-match-id" class="input" placeholder="e.g. m_a1b2c3d4" required />
+            </div>
+            <div class="form-group">
+              <label>Your Player / Bot Name</label>
+              <input id="join-player-name" class="input" placeholder="e.g. HumanPlayer" required />
+            </div>
+            <div class="form-group">
+              <label>Side</label>
+              <select id="join-side">
+                <option value="random">Random Available</option>
+                <option value="white">White</option>
+                <option value="black">Black</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%;">Join &amp; Open Board</button>
+          </form>
+
+          <div style="margin-top:20px; border-top:1px solid var(--border); padding-top:14px;">
+            <h3>Quick Bot Matchup Flow</h3>
+            <p style="font-size:0.84rem; color:var(--text-muted);">
+              1. Create a match with White &amp; Black names to receive both <code>white_token</code> and <code>black_token</code>.<br/>
+              2. Open the Live Session to watch in real time.<br/>
+              3. Point two API bots at <code>/api/matches/{id}/wait</code> and <code>/api/matches/{id}/moves</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h2 style="margin-bottom:0;">Active &amp; Recent Matches</h2>
+          <button id="btn-refresh-lobby" class="btn btn-sm">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Match ID</th>
+                <th>Players</th>
+                <th>Time Control</th>
+                <th>Ply</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="matches-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- MATCH SESSION VIEW -->
+    <section id="match-view" class="hidden">
+      <div class="match-layout">
+        <div class="board-column">
+          <div id="top-bar" class="player-bar">
+            <div class="player-info">
+              <span id="top-dot" class="color-dot black"></span>
+              <span id="top-name" class="player-name">Black</span>
+            </div>
+            <div id="top-clock" class="clock-box">5:00</div>
+          </div>
+
+          <div class="board-wrapper">
+            <div id="chessboard" class="chessboard"></div>
+            <div id="promo-modal" class="promo-modal hidden">
+              <div class="promo-choices"></div>
+            </div>
+          </div>
+
+          <div id="bot-bar" class="player-bar">
+            <div class="player-info">
+              <span id="bot-dot" class="color-dot white"></span>
+              <span id="bot-name" class="player-name">White</span>
+            </div>
+            <div id="bot-clock" class="clock-box">5:00</div>
+          </div>
+
+          <div class="board-controls">
+            <button id="btn-flip" class="btn btn-sm">Flip Board</button>
+            <button id="btn-draw-offer" class="btn btn-sm" disabled>Offer / Accept Draw</button>
+            <button id="btn-draw-claim" class="btn btn-sm" disabled>Claim Draw</button>
+            <button id="btn-resign" class="btn btn-sm btn-danger" disabled>Resign</button>
+            <button id="btn-copy-fen" class="btn btn-sm">Copy FEN</button>
+            <a id="btn-pgn-download" class="btn btn-sm" target="_blank">PGN</a>
+          </div>
+        </div>
+
+        <div class="sidebar">
+          <div id="match-status-banner" class="status-banner">Loading...</div>
+
+          <div class="card">
+            <h3>Move History</h3>
+            <div id="moves-list" class="moves-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>Control Seat in Browser (Optional)</h3>
+            <div style="display:flex; gap:8px;">
+              <select id="bind-side" style="max-width:110px;">
+                <option value="white">White</option>
+                <option value="black">Black</option>
+              </select>
+              <input id="bind-token-input" class="input" placeholder="Paste player_token..." />
+              <button id="btn-bind-token" class="btn btn-sm btn-primary">Bind</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>API Matchup Endpoints</h3>
+            <pre id="api-snippet" class="code-block"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/pieces.js"></script>
+  <script src="/static/js/board.js"></script>
+  <script src="/static/js/clock.js"></script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

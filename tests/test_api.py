@@ -1,0 +1,166 @@
+"""End-to-end API tests for Matchup session management, rules, and timers."""
+
+import asyncio
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+
+from app.main import app
+from app.manager import MatchManager
+from app.storage import MatchStorage
+
+
+@pytest_asyncio.fixture
+async def client(tmp_path: Path):
+    storage = MatchStorage(tmp_path / "test_matches.db")
+    manager = MatchManager(storage=storage)
+    app.state.manager = manager
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+    manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_health_and_ui_routes(client: httpx.AsyncClient):
+    r = await client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+    r_ui = await client.get("/")
+    assert r_ui.status_code == 200
+    assert "ArenaChess" in r_ui.text
+
+    r_skill = await client.get("/SKILL.md")
+    assert r_skill.status_code == 200
+    assert "chesspad-matchup" in r_skill.text
+
+    r_llms = await client.get("/llms.txt")
+    assert r_llms.status_code == 200
+    assert "https://ieee-cs-nu-chesspad.hf.space" in r_llms.text
+
+
+@pytest.mark.asyncio
+async def test_create_join_and_fools_mate_flow(client: httpx.AsyncClient):
+    # Create match with open Black seat
+    create_res = await client.post(
+        "/api/matches",
+        json={
+            "white_name": "Bot-White",
+            "initial_ms": 60_000,
+            "increment_ms": 1_000,
+            "clock_start_mode": "first_move",
+        },
+    )
+    assert create_res.status_code == 201
+    data = create_res.json()
+    match_id = data["match"]["match_id"]
+    w_tok = data["white_token"]
+    assert data["black_token"] is None
+    assert data["match"]["status"] == "waiting"
+
+    # Join as Black
+    join_res = await client.post(
+        f"/api/matches/{match_id}/join",
+        json={"player_name": "Bot-Black", "side": "black"},
+    )
+    assert join_res.status_code == 200
+    b_tok = join_res.json()["player_token"]
+    assert join_res.json()["match"]["status"] == "active"
+
+    # Unauthorized move should fail with 401
+    bad_auth = await client.post(f"/api/matches/{match_id}/moves", json={"move": "e2e4"})
+    assert bad_auth.status_code == 401
+
+    # Wrong turn should fail with 409 NOT_YOUR_TURN
+    wrong_turn = await client.post(
+        f"/api/matches/{match_id}/moves",
+        headers={"Authorization": f"Bearer {b_tok}"},
+        json={"move": "e7e5"},
+    )
+    assert wrong_turn.status_code == 409
+    assert wrong_turn.json()["code"] == "NOT_YOUR_TURN"
+
+    # Play Fool's Mate with expected_ply checks
+    for ply, (tok, mv) in enumerate([(w_tok, "f2f3"), (b_tok, "e7e5"), (w_tok, "g2g4"), (b_tok, "Qh4")]):
+        res = await client.post(
+            f"/api/matches/{match_id}/moves",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"move": mv, "expected_ply": ply},
+        )
+        assert res.status_code == 200
+
+    final = res.json()
+    assert final["status"] == "completed"
+    assert final["result"] == "0-1"
+    assert final["termination"] == "checkmate"
+    assert len(final["moves"]) == 4
+
+    # PGN export
+    pgn_res = await client.get(f"/api/matches/{match_id}/pgn")
+    assert pgn_res.status_code == 200
+    assert "Qh4#" in pgn_res.text
+
+
+@pytest.mark.asyncio
+async def test_draw_offer_and_long_poll(client: httpx.AsyncClient):
+    create_res = await client.post(
+        "/api/matches",
+        json={"white_name": "A", "black_name": "B", "untimed": True},
+    )
+    data = create_res.json()
+    match_id = data["match"]["match_id"]
+    w_tok = data["white_token"]
+    b_tok = data["black_token"]
+
+    # Long-poll in background while White plays e2e4
+    async def play_delayed():
+        await asyncio.sleep(0.05)
+        await client.post(
+            f"/api/matches/{match_id}/moves",
+            headers={"Authorization": f"Bearer {w_tok}"},
+            json={"move": "e2e4"},
+        )
+
+    task = asyncio.create_task(play_delayed())
+    wait_res = await client.get(f"/api/matches/{match_id}/wait?since_ply=0&timeout=2")
+    await task
+    assert wait_res.status_code == 200
+    assert wait_res.json()["ply"] == 1
+
+    # Offer and accept draw
+    offer = await client.post(f"/api/matches/{match_id}/draw/offer", headers={"Authorization": f"Bearer {w_tok}"})
+    assert offer.json()["draw_offered_by"] == "white"
+
+    accept = await client.post(f"/api/matches/{match_id}/draw/offer", headers={"Authorization": f"Bearer {b_tok}"})
+    assert accept.json()["status"] == "completed"
+    assert accept.json()["result"] == "1/2-1/2"
+    assert accept.json()["termination"] == "agreement"
+
+
+@pytest.mark.asyncio
+async def test_timeout_insufficient_material_is_draw(client: httpx.AsyncClient):
+    # White has K+N, Black has K. White runs out of time -> FIDE draw!
+    create_res = await client.post(
+        "/api/matches",
+        json={
+            "white_name": "W",
+            "black_name": "B",
+            "initial_ms": 1000,
+            "increment_ms": 0,
+            "clock_start_mode": "both_joined",
+            "start_fen": "4k3/8/8/8/8/8/8/4K1N1 w - - 0 1",
+        },
+    )
+    data = create_res.json()
+    match_id = data["match"]["match_id"]
+    # Fast-forward clock in test to verify FIDE insufficient material rule on flag
+    session = app.state.manager.sessions[match_id]
+    session.clock.white_ms = 20
+    await asyncio.sleep(0.06)
+    state = (await client.get(f"/api/matches/{match_id}")).json()
+    assert state["status"] == "completed"
+    assert state["result"] == "1/2-1/2"
+    assert state["termination"] == "timeout_insufficient_material"

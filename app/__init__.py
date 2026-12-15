@@ -1,0 +1,1 @@
+"""ArenaChess Matchup API package."""
