@@ -13,12 +13,13 @@ from app.config import settings
 from app.engine import EngineError
 from app.models import (
     AdminMatchCredential,
-    AdminSettingsRequest,
-    BatchPairingsRequest,
-    CreateMatchResponse,
+    KnockoutRequest,
     MatchResultLogEntry,
+    RegisterTeamRequest,
     RegisterTeamResponse,
+    ScoringConfig,
     StandingEntry,
+    TeamPublicInfo,
 )
 
 router = APIRouter(prefix="/api", tags=["Competition"])
@@ -48,14 +49,47 @@ async def verify_admin_key(
 @router.get("/admin/matches", response_model=list[AdminMatchCredential], summary="List all matches with passcodes and tokens (Admin only)")
 async def list_admin_matches(
     request: Request,
+    include_deleted: bool = Query(default=True),
     authorization: Optional[str] = Header(default=None),
     x_admin_key: Optional[str] = Header(default=None),
 ) -> list[AdminMatchCredential]:
     _check_admin(authorization, x_admin_key)
-    return request.app.state.manager.list_admin_credentials()
+    return request.app.state.manager.list_admin_credentials(include_deleted=include_deleted)
 
 
-@router.post("/admin/teams/{team_id}/rotate-key", response_model=RegisterTeamResponse, summary="Rotate a team's secret team_key (Admin only)")
+@router.post("/admin/matches/{match_id}/restore", summary="Restore a soft-deleted match (Admin only)")
+async def restore_admin_match(
+    request: Request,
+    match_id: str,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    return request.app.state.manager.restore_match(match_id)
+
+
+@router.get("/admin/teams", response_model=list[TeamPublicInfo], summary="List all teams including archived (Admin only)")
+async def list_admin_teams(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> list[TeamPublicInfo]:
+    _check_admin(authorization, x_admin_key)
+    return request.app.state.manager.list_teams(include_deleted=True)
+
+
+@router.post("/admin/teams", response_model=RegisterTeamResponse, status_code=201, summary="Register a team from Admin (Admin only)")
+async def admin_register_team(
+    request: Request,
+    body: RegisterTeamRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> RegisterTeamResponse:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.register_team(body.team_name)
+
+
+@router.post("/admin/teams/{team_id}/rotate-key", response_model=RegisterTeamResponse, summary="Regenerate a team's secret team_key (Admin only)")
 async def rotate_team_key(
     request: Request,
     team_id: str,
@@ -66,32 +100,53 @@ async def rotate_team_key(
     return await request.app.state.manager.rotate_team_key(team_id)
 
 
-@router.post("/admin/pairings", response_model=list[CreateMatchResponse], status_code=201, summary="Create round-robin pairings for selected teams (Admin only)")
-async def create_round_robin_pairings(
+@router.delete("/admin/teams/{team_id}", summary="Soft-delete a team (Admin only)")
+async def soft_delete_team(
     request: Request,
-    body: BatchPairingsRequest,
-    authorization: Optional[str] = Header(default=None),
-    x_admin_key: Optional[str] = Header(default=None),
-) -> list[CreateMatchResponse]:
-    _check_admin(authorization, x_admin_key)
-    return await request.app.state.manager.create_round_robin_pairings(body)
-
-
-@router.get("/admin/settings", summary="Get public/admin runtime settings")
-async def get_settings(request: Request) -> dict:
-    return {"registration_open": request.app.state.manager.registration_open}
-
-
-@router.post("/admin/settings", summary="Update runtime settings such as registration_open (Admin only)")
-async def update_settings(
-    request: Request,
-    body: AdminSettingsRequest,
+    team_id: str,
     authorization: Optional[str] = Header(default=None),
     x_admin_key: Optional[str] = Header(default=None),
 ) -> dict:
     _check_admin(authorization, x_admin_key)
-    request.app.state.manager.registration_open = body.registration_open
-    return {"registration_open": request.app.state.manager.registration_open}
+    return request.app.state.manager.soft_delete_team(team_id)
+
+
+@router.post("/admin/teams/{team_id}/restore", summary="Restore a soft-deleted team (Admin only)")
+async def restore_team(
+    request: Request,
+    team_id: str,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    return request.app.state.manager.restore_team(team_id)
+
+
+@router.get("/admin/scoring", response_model=ScoringConfig, summary="Get current pointing scheme")
+async def get_scoring_config(request: Request) -> ScoringConfig:
+    return request.app.state.manager.scoring
+
+
+@router.put("/admin/scoring", response_model=ScoringConfig, summary="Update pointing scheme (Admin only)")
+async def update_scoring_config(
+    request: Request,
+    body: ScoringConfig,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> ScoringConfig:
+    _check_admin(authorization, x_admin_key)
+    return request.app.state.manager.update_scoring(body)
+
+
+@router.post("/admin/knockout", summary="Generate knockout pairings for selected teams (Admin only)")
+async def create_knockout_round(
+    request: Request,
+    body: KnockoutRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.create_knockout_round(body)
 
 
 @router.get("/lookup", summary="Resolve a Match ID or memorable passcode")

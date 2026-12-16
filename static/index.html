@@ -316,11 +316,7 @@
       <div id="admin-panel" class="hidden">
         <div class="match-header-bar">
           <strong>Organizer Console</strong>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <label class="checkbox-row" style="margin:0;">
-              <input id="admin-reg-toggle" type="checkbox" checked />
-              <span>Team Registration Open</span>
-            </label>
+          <div style="display:flex;gap:8px;">
             <button id="btn-clear-all" class="btn btn-sm btn-danger">Clear All Data</button>
             <button id="btn-admin-logout" class="btn btn-sm">Lock</button>
           </div>
@@ -382,11 +378,6 @@
               </div>
 
               <div class="form-group">
-                <label>First-Move Grace Timeout (Seconds, 0 = off)</label>
-                <input id="create-first-move-sec" type="number" min="0" max="900" class="input" value="150" />
-              </div>
-
-              <div class="form-group">
                 <label>Clock Start Mode</label>
                 <select id="create-clock-mode">
                   <option value="first_move">Start on First Move</option>
@@ -437,38 +428,81 @@
         <div class="two-col">
           <div class="panel">
             <div class="panel-header">
-              <h2>Batch Round-Robin Pairings</h2>
+              <h2>Team Management</h2>
             </div>
-            <form id="pairings-form">
-              <div class="form-group">
-                <label>Round Name</label>
-                <input id="pairings-round" class="input" value="Round 1" required />
-              </div>
-              <div class="form-group">
-                <label>Select Teams (at least 2)</label>
-                <div id="pairings-teams-list" style="max-height:150px;overflow-y:auto;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;gap:4px;"></div>
-              </div>
-              <button type="submit" class="btn btn-primary" style="width:100%;">Generate Round-Robin Matches</button>
+            <form id="admin-reg-team-form" style="display:flex;gap:8px;margin-bottom:12px;">
+              <input id="admin-reg-team-name" class="input" placeholder="Register new team name..." required minlength="2" maxlength="40" />
+              <button type="submit" class="btn btn-sm btn-primary">Add Team</button>
             </form>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <h2>Manage Team Keys</h2>
-            </div>
+            <div id="admin-team-key-box" class="hidden" style="margin-bottom:12px;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);font-size:0.82rem;"></div>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Team</th>
-                    <th>Team ID</th>
-                    <th>Action</th>
+                    <th>ID</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody id="admin-teams-tbody"></tbody>
               </table>
             </div>
-            <div id="admin-rotated-key-box" class="hidden" style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);font-size:0.82rem;"></div>
+          </div>
+
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Knockout Bracket Matchmaking</h2>
+              </div>
+              <form id="admin-knockout-form">
+                <div class="form-grid">
+                  <div class="form-group">
+                    <label>Round Name</label>
+                    <input id="ko-round" class="input" value="Quarterfinal" required />
+                  </div>
+                  <div class="form-group">
+                    <label>Time (Min + Inc sec)</label>
+                    <div style="display:flex;gap:6px;">
+                      <input id="ko-mins" type="number" step="0.5" min="0.1" class="input" value="5" />
+                      <input id="ko-inc" type="number" step="1" min="0" class="input" value="0" />
+                    </div>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Select Teams for Knockout</label>
+                  <div id="ko-teams-list" style="max-height:130px;overflow-y:auto;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;gap:4px;"></div>
+                </div>
+                <label class="checkbox-row">
+                  <input id="ko-shuffle" type="checkbox" checked />
+                  <span>Shuffle seeding</span>
+                </label>
+                <button type="submit" class="btn btn-primary" style="width:100%;">Generate Knockout Pairings</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Pointing Scheme</h2>
+              </div>
+              <form id="admin-scoring-form">
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;">
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label>Win</label>
+                    <input id="score-win" type="number" step="0.5" min="0" class="input" value="1" />
+                  </div>
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label>Draw</label>
+                    <input id="score-draw" type="number" step="0.5" min="0" class="input" value="0.5" />
+                  </div>
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label>Loss</label>
+                    <input id="score-loss" type="number" step="0.5" min="0" class="input" value="0" />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-sm btn-primary" style="width:100%;">Save Pointing Scheme</button>
+              </form>
+            </div>
           </div>
         </div>
       </div>
@@ -524,6 +558,7 @@
             <div class="replay-controls">
               <button id="btn-nav-start" class="btn btn-sm" title="Start">|&lt;</button>
               <button id="btn-nav-prev" class="btn btn-sm" title="Previous">&lt;</button>
+              <button id="btn-nav-play" class="btn btn-sm" title="Auto-Replay">Play</button>
               <button id="btn-nav-next" class="btn btn-sm" title="Next">&gt;</button>
               <button id="btn-nav-live" class="btn btn-sm btn-primary" title="Live">Live &gt;|</button>
             </div>

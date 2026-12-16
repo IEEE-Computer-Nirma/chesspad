@@ -89,7 +89,13 @@ class MatchStorage:
                     team_name TEXT NOT NULL,
                     team_name_lower TEXT NOT NULL UNIQUE,
                     team_key_hash TEXT NOT NULL UNIQUE,
-                    created_at_iso TEXT NOT NULL
+                    created_at_iso TEXT NOT NULL,
+                    deleted_at_iso TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL
                 );
                 """
             )
@@ -106,10 +112,15 @@ class MatchStorage:
                 ("white_passcode", "TEXT"),
                 ("black_passcode", "TEXT"),
                 ("is_public_join", "INTEGER DEFAULT 0"),
+                ("deleted_at_iso", "TEXT"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE matches ADD COLUMN {col_name} {col_def}")
+
+            team_cols = {row["name"] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
+            if "deleted_at_iso" not in team_cols:
+                conn.execute("ALTER TABLE teams ADD COLUMN deleted_at_iso TEXT")
 
     def save_match(
         self,
@@ -234,15 +245,40 @@ class MatchStorage:
                 result.append(item)
             return result
 
-    def delete_match(self, match_id: str) -> None:
+    def soft_delete_match(self, match_id: str, deleted_at_iso: str) -> None:
         with self._connect() as conn:
-            conn.execute("DELETE FROM moves WHERE match_id = ?", (match_id,))
-            conn.execute("DELETE FROM matches WHERE match_id = ?", (match_id,))
+            conn.execute("UPDATE matches SET deleted_at_iso = ? WHERE match_id = ?", (deleted_at_iso, match_id))
 
-    def clear_all(self) -> None:
+    def restore_match(self, match_id: str) -> None:
         with self._connect() as conn:
-            conn.execute("DELETE FROM moves")
-            conn.execute("DELETE FROM matches")
+            conn.execute("UPDATE matches SET deleted_at_iso = NULL WHERE match_id = ?", (match_id,))
+
+    def soft_delete_all_matches(self, deleted_at_iso: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE matches SET deleted_at_iso = ? WHERE deleted_at_iso IS NULL", (deleted_at_iso,))
+
+    def soft_delete_team(self, team_id: str, deleted_at_iso: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE teams SET deleted_at_iso = ? WHERE team_id = ?", (deleted_at_iso, team_id))
+
+    def restore_team(self, team_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE teams SET deleted_at_iso = NULL WHERE team_id = ?", (team_id,))
+
+    def save_setting(self, key: str, value: dict) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value_json) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json
+                """,
+                (key, json.dumps(value)),
+            )
+
+    def load_setting(self, key: str) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value_json FROM settings WHERE key = ?", (key,)).fetchone()
+            return json.loads(row["value_json"]) if row else None
 
     def save_team(self, team_id: str, team_name: str, team_key_hash: str, created_at_iso: str) -> None:
         with self._connect() as conn:

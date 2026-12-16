@@ -49,6 +49,7 @@ with httpx.Client(timeout=35.0) as client:
   let fallbackPollTimer = null;
   let flipped = false;
   let viewingPly = null;
+  let replayTimer = null;
   let soundEnabled = true;
   let audioCtx = null;
   let pendingSeatJoin = null;
@@ -231,7 +232,17 @@ with httpx.Client(timeout=35.0) as client:
     return getTokenForSide(state, 'white') || getTokenForSide(state, 'black');
   }
 
+  function stopReplay() {
+    if (replayTimer) {
+      clearInterval(replayTimer);
+      replayTimer = null;
+      const playBtn = document.getElementById('btn-nav-play');
+      if (playBtn) playBtn.textContent = 'Play';
+    }
+  }
+
   function cleanupMatchConnection() {
+    stopReplay();
     if (activeWs) {
       activeWs.onclose = null;
       activeWs.close();
@@ -517,13 +528,6 @@ with httpx.Client(timeout=35.0) as client:
 
       // Admin Dropdowns & Credentials Sheet
       if (!document.getElementById('admin-panel').classList.contains('hidden')) {
-        try {
-          const st = await ApiClient.getSettings();
-          document.getElementById('admin-reg-toggle').checked = Boolean(st.registration_open);
-        } catch {
-          // ignore
-        }
-
         const wSel = document.getElementById('create-white-team');
         const bSel = document.getElementById('create-black-team');
         const prevW = wSel.value;
@@ -535,53 +539,6 @@ with httpx.Client(timeout=35.0) as client:
         if (prevW) wSel.value = prevW;
         if (prevB) bSel.value = prevB;
 
-        // Pairings team checkboxes
-        const pairList = document.getElementById('pairings-teams-list');
-        const checkedSet = new Set(Array.from(pairList.querySelectorAll('input:checked')).map((el) => el.value));
-        pairList.innerHTML = '';
-        if (!teams.length) {
-          pairList.innerHTML = '<small style="color:var(--text-muted);">No teams registered yet.</small>';
-        } else {
-          for (const t of teams) {
-            const lbl = document.createElement('label');
-            lbl.className = 'checkbox-row';
-            lbl.style.margin = '0';
-            lbl.innerHTML = `<input type="checkbox" value="${t.team_id}" ${checkedSet.has(t.team_id) ? 'checked' : ''} /> <span>${t.team_name} (${t.team_id})</span>`;
-            pairList.appendChild(lbl);
-          }
-        }
-
-        // Admin Teams (Rotate Key)
-        const admTeamsBody = document.getElementById('admin-teams-tbody');
-        admTeamsBody.innerHTML = '';
-        if (!teams.length) {
-          admTeamsBody.innerHTML = '<tr><td colspan="3" style="color:var(--text-muted);text-align:center;">No teams yet.</td></tr>';
-        } else {
-          for (const t of teams) {
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-              <td><strong>${t.team_name}</strong></td>
-              <td class="mono">${t.team_id}</td>
-              <td><button class="btn btn-sm btn-rotate">Reset Key</button></td>
-            `;
-            tr.querySelector('.btn-rotate').onclick = async () => {
-              const ok = await showConfirm('Reset Team Key', `Generate a new team_key for ${t.team_name}? Their old key will stop working.`);
-              if (!ok) return;
-              try {
-                const rot = await ApiClient.rotateTeamKey(t.team_id, getAdminKey());
-                const rbox = document.getElementById('admin-rotated-key-box');
-                rbox.classList.remove('hidden');
-                rbox.innerHTML = `New key for <strong>${rot.team_name}</strong>: <span class="code-chip" id="cp-rot-key">${rot.team_key}</span>`;
-                document.getElementById('cp-rot-key').onclick = () => copyText(rot.team_key, 'New Team Key copied');
-                showToast(`Rotated key for ${rot.team_name}`, 'success');
-              } catch (err) {
-                showToast(err.message, 'error');
-              }
-            };
-            admTeamsBody.appendChild(tr);
-          }
-        }
-
         const creds = await ApiClient.listAdminMatches(getAdminKey());
         const admBody = document.getElementById('admin-matches-tbody');
         admBody.innerHTML = '';
@@ -592,33 +549,120 @@ with httpx.Client(timeout=35.0) as client:
             const tr = document.createElement('tr');
             const wPass = c.white_passcode ? `<span class="code-chip" data-copy="${c.white_passcode}">${c.white_passcode}</span>` : '<small>Open</small>';
             const bPass = c.black_passcode ? `<span class="code-chip" data-copy="${c.black_passcode}">${c.black_passcode}</span>` : '<small>Open</small>';
+            const statusTag = c.is_deleted ? '<span class="tag">archived</span>' : `<span class="tag">${c.status}</span>`;
+            const actionBtn = c.is_deleted
+              ? '<button class="btn btn-sm btn-restore">Restore</button>'
+              : '<button class="btn btn-sm btn-danger btn-del">Archive</button>';
             tr.innerHTML = `
               <td><span class="mono">${c.match_id}</span><br/><small style="color:var(--text-muted)">${c.round || ''}</small></td>
               <td>${c.white_name || 'Open'}<br/>${wPass}</td>
               <td>${c.black_name || 'Open'}<br/>${bPass}</td>
-              <td><span class="tag">${c.status}</span></td>
+              <td>${statusTag}</td>
               <td style="display:flex;gap:6px;">
                 <button class="btn btn-sm btn-primary btn-watch">Watch</button>
-                <button class="btn btn-sm btn-danger btn-del">Del</button>
+                ${actionBtn}
               </td>
             `;
             tr.querySelectorAll('.code-chip').forEach((chip) => {
               chip.onclick = () => copyText(chip.dataset.copy, `Copied ${chip.dataset.copy}`);
             });
             tr.querySelector('.btn-watch').onclick = () => navigateToMatch(c.match_id);
-            tr.querySelector('.btn-del').onclick = async () => {
-              const ok = await showConfirm('Delete Match', `Delete match ${c.match_id}?`);
-              if (!ok) return;
-              try {
-                await ApiClient.deleteMatch(c.match_id, getAdminKey());
-                showToast(`Deleted ${c.match_id}`, 'success');
-                refreshData();
-              } catch (err) {
-                showToast(err.message, 'error');
-              }
-            };
+            if (c.is_deleted) {
+              tr.querySelector('.btn-restore').onclick = async () => {
+                try {
+                  await ApiClient.restoreMatch(c.match_id, getAdminKey());
+                  showToast(`Restored ${c.match_id}`, 'success');
+                  refreshData();
+                } catch (err) {
+                  showToast(err.message, 'error');
+                }
+              };
+            } else {
+              tr.querySelector('.btn-del').onclick = async () => {
+                const ok = await showConfirm('Archive Match', `Soft-delete match ${c.match_id}? (You can restore it later.)`);
+                if (!ok) return;
+                try {
+                  await ApiClient.deleteMatch(c.match_id, getAdminKey());
+                  showToast(`Archived ${c.match_id}`, 'success');
+                  refreshData();
+                } catch (err) {
+                  showToast(err.message, 'error');
+                }
+              };
+            }
             admBody.appendChild(tr);
           }
+        }
+
+        // Admin Team Management & Knockout Checkboxes
+        const [allTeams, scoringCfg] = await Promise.all([
+          ApiClient.listAdminTeams(getAdminKey()),
+          ApiClient.getScoring(),
+        ]);
+        if (document.activeElement !== document.getElementById('score-win') &&
+            document.activeElement !== document.getElementById('score-draw') &&
+            document.activeElement !== document.getElementById('score-loss')) {
+          document.getElementById('score-win').value = scoringCfg.win_points;
+          document.getElementById('score-draw').value = scoringCfg.draw_points;
+          document.getElementById('score-loss').value = scoringCfg.loss_points;
+        }
+
+        const admTeamsBody = document.getElementById('admin-teams-tbody');
+        admTeamsBody.innerHTML = '';
+        const koList = document.getElementById('ko-teams-list');
+        const prevChecked = new Set(Array.from(koList.querySelectorAll('input:checked')).map((el) => el.value));
+        koList.innerHTML = '';
+
+        for (const t of allTeams) {
+          const tr = document.createElement('tr');
+          const stTag = t.is_deleted ? '<span class="tag">archived</span>' : '<span class="tag tag-live">active</span>';
+          const toggleBtn = t.is_deleted
+            ? '<button class="btn btn-sm btn-restore-team">Restore</button>'
+            : '<button class="btn btn-sm btn-danger btn-del-team">Archive</button>';
+          tr.innerHTML = `
+            <td><strong>${t.team_name}</strong></td>
+            <td class="mono">${t.team_id}</td>
+            <td>${stTag}</td>
+            <td style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-rot">Regen Key</button>
+              ${toggleBtn}
+            </td>
+          `;
+          tr.querySelector('.btn-rot').onclick = async () => {
+            const ok = await showConfirm('Regenerate Team Key', `Invalidate old key and issue a new team_key for ${t.team_name}?`);
+            if (!ok) return;
+            try {
+              const res = await ApiClient.rotateTeamKey(t.team_id, getAdminKey());
+              const box = document.getElementById('admin-team-key-box');
+              box.classList.remove('hidden');
+              box.innerHTML = `New key for <strong>${res.team_name}</strong>: <span class="code-chip" id="cp-rot-key">${res.team_key}</span>`;
+              document.getElementById('cp-rot-key').onclick = () => copyText(res.team_key, 'New Team Key copied');
+              showToast(`Key regenerated for ${t.team_name}`, 'success');
+            } catch (err) {
+              showToast(err.message, 'error');
+            }
+          };
+          if (t.is_deleted) {
+            tr.querySelector('.btn-restore-team').onclick = async () => {
+              await ApiClient.restoreTeam(t.team_id, getAdminKey());
+              showToast(`Restored ${t.team_name}`, 'success');
+              refreshData();
+            };
+          } else {
+            tr.querySelector('.btn-del-team').onclick = async () => {
+              const ok = await showConfirm('Archive Team', `Disable and archive ${t.team_name}?`);
+              if (!ok) return;
+              await ApiClient.softDeleteTeam(t.team_id, getAdminKey());
+              showToast(`Archived ${t.team_name}`, 'success');
+              refreshData();
+            };
+            const lbl = document.createElement('label');
+            lbl.className = 'checkbox-row';
+            lbl.style.margin = '0';
+            lbl.innerHTML = `<input type="checkbox" value="${t.team_id}" ${prevChecked.has(t.team_id) ? 'checked' : ''} /> <span>${t.team_name} (${t.team_id})</span>`;
+            koList.appendChild(lbl);
+          }
+          admTeamsBody.appendChild(tr);
         }
       }
     } catch (err) {
@@ -800,9 +844,21 @@ with httpx.Client(timeout=35.0) as client:
     }
   }
 
+  function getHistoricalClocks(state, ply) {
+    let wMs = state.clock.initial_ms;
+    let bMs = state.clock.initial_ms;
+    for (let i = 0; i < ply && i < state.moves.length; i++) {
+      const m = state.moves[i];
+      if (m.clock_after_ms !== null && m.clock_after_ms !== undefined) {
+        if (m.side === 'white') wMs = m.clock_after_ms;
+        else bMs = m.clock_after_ms;
+      }
+    }
+    return { wMs, bMs };
+  }
+
   function applyMatchState(state, playSound = false) {
     currentState = state;
-    clockTicker.sync(state.clock);
     if (playSound) playMoveSound(state.in_check);
 
     let displayFen = state.fen;
@@ -811,7 +867,17 @@ with httpx.Client(timeout=35.0) as client:
     let displayTurn = state.turn;
     const isLiveView = viewingPly === null || viewingPly >= state.ply;
 
-    if (!isLiveView) {
+    if (isLiveView) {
+      clockTicker.sync(state.clock);
+    } else {
+      clockTicker.stop();
+      const { wMs, bMs } = getHistoricalClocks(state, viewingPly);
+      const topIsWhite = flipped;
+      document.getElementById('top-clock').textContent = formatClockMs(topIsWhite ? wMs : bMs, state.clock.untimed);
+      document.getElementById('bot-clock').textContent = formatClockMs(topIsWhite ? bMs : wMs, state.clock.untimed);
+      document.getElementById('top-clock').className = 'clock-box';
+      document.getElementById('bot-clock').className = 'clock-box';
+
       if (viewingPly === 0) {
         displayFen = state.start_fen;
         displayLastMove = null;
@@ -895,6 +961,7 @@ with httpx.Client(timeout=35.0) as client:
     const activePly = isLiveView ? state.ply : viewingPly;
     document.getElementById('btn-nav-start').disabled = activePly === 0;
     document.getElementById('btn-nav-prev').disabled = activePly === 0;
+    document.getElementById('btn-nav-play').disabled = state.moves.length === 0;
     document.getElementById('btn-nav-next').disabled = isLiveView;
     document.getElementById('btn-nav-live').disabled = isLiveView;
 
@@ -910,19 +977,21 @@ with httpx.Client(timeout=35.0) as client:
       const wCell = document.createElement('div');
       wCell.className = 'move-cell' + (activePly === w.ply ? ' active-ply' : '');
       wCell.innerHTML = `<span>${w.san}</span><span class="move-time">${(w.elapsed_ms / 1000).toFixed(1)}s</span>`;
-      wCell.onclick = () => { viewingPly = w.ply === state.ply ? null : w.ply; applyMatchState(currentState, false); };
+      wCell.onclick = () => { stopReplay(); viewingPly = w.ply === state.ply ? null : w.ply; applyMatchState(currentState, false); };
       row.appendChild(wCell);
 
       const bCell = document.createElement('div');
       if (b) {
         bCell.className = 'move-cell' + (activePly === b.ply ? ' active-ply' : '');
         bCell.innerHTML = `<span>${b.san}</span><span class="move-time">${(b.elapsed_ms / 1000).toFixed(1)}s</span>`;
-        bCell.onclick = () => { viewingPly = b.ply === state.ply ? null : b.ply; applyMatchState(currentState, false); };
+        bCell.onclick = () => { stopReplay(); viewingPly = b.ply === state.ply ? null : b.ply; applyMatchState(currentState, false); };
       }
       row.appendChild(bCell);
       movesEl.appendChild(row);
     }
-    if (isLiveView) movesEl.scrollTop = movesEl.scrollHeight;
+    const activeCell = movesEl.querySelector('.active-ply');
+    if (activeCell) activeCell.scrollIntoView({ block: 'nearest' });
+    else if (isLiveView) movesEl.scrollTop = movesEl.scrollHeight;
 
     document.getElementById('api-snippet').textContent =
 `curl "${ApiClient.baseUrl}/api/matches/${state.match_id}/wait?since_ply=${state.ply}&timeout=25"
@@ -1101,7 +1170,6 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     const roundTag = document.getElementById('create-round').value.trim();
     const wTeam = document.getElementById('create-white-team').value || null;
     const bTeam = document.getElementById('create-black-team').value || null;
-    const firstMoveSec = parseInt(document.getElementById('create-first-move-sec').value, 10);
     const payload = {
       white_team_id: wTeam,
       black_team_id: bTeam,
@@ -1114,7 +1182,6 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       increment_ms: Math.max(0, Math.round(inc * 1000)),
       untimed,
       clock_start_mode: document.getElementById('create-clock-mode').value,
-      first_move_timeout_ms: Number.isFinite(firstMoveSec) ? Math.max(0, firstMoveSec * 1000) : 150_000,
       auto_claim_draw: document.getElementById('create-auto-draw').checked,
       metadata: roundTag ? { round: roundTag } : null,
     };
@@ -1141,44 +1208,6 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     }
   });
 
-  document.getElementById('admin-reg-toggle').addEventListener('change', async (e) => {
-    try {
-      await ApiClient.updateSettings({ registration_open: e.target.checked }, getAdminKey());
-      showToast(`Team registration ${e.target.checked ? 'opened' : 'closed'}`, 'success');
-    } catch (err) {
-      e.target.checked = !e.target.checked;
-      showToast(err.message, 'error');
-    }
-  });
-
-  document.getElementById('pairings-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const teamIds = Array.from(document.querySelectorAll('#pairings-teams-list input:checked')).map((el) => el.value);
-    if (teamIds.length < 2) {
-      showToast('Select at least 2 teams', 'error');
-      return;
-    }
-    const untimed = document.getElementById('create-untimed').checked;
-    const mins = parseFloat(document.getElementById('create-mins').value) || 5;
-    const inc = parseFloat(document.getElementById('create-inc').value) || 0;
-    const firstMoveSec = parseInt(document.getElementById('create-first-move-sec').value, 10);
-    try {
-      const created = await ApiClient.createPairings({
-        team_ids: teamIds,
-        round_prefix: document.getElementById('pairings-round').value.trim() || 'Round 1',
-        initial_ms: Math.max(1000, Math.round(mins * 60_000)),
-        increment_ms: Math.max(0, Math.round(inc * 1000)),
-        untimed,
-        clock_start_mode: document.getElementById('create-clock-mode').value,
-        first_move_timeout_ms: Number.isFinite(firstMoveSec) ? Math.max(0, firstMoveSec * 1000) : 150_000,
-      }, getAdminKey());
-      showToast(`Created ${created.length} round-robin matches`, 'success');
-      refreshData();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
   // Match & Replay Controls
   document.getElementById('btn-flip').onclick = () => {
     flipped = !flipped;
@@ -1195,20 +1224,105 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     if (currentState) copyText(buildWatchUrl(currentState.match_id), 'URL copied');
   };
 
-  document.getElementById('btn-nav-start').onclick = () => { if (currentState) { viewingPly = 0; applyMatchState(currentState, false); } };
+  document.getElementById('btn-nav-start').onclick = () => { stopReplay(); if (currentState) { viewingPly = 0; applyMatchState(currentState, false); } };
   document.getElementById('btn-nav-prev').onclick = () => {
+    stopReplay();
     if (!currentState) return;
     const cur = viewingPly === null ? currentState.ply : viewingPly;
     viewingPly = Math.max(0, cur - 1);
     applyMatchState(currentState, false);
   };
   document.getElementById('btn-nav-next').onclick = () => {
+    stopReplay();
     if (!currentState || viewingPly === null) return;
     const next = viewingPly + 1;
     viewingPly = next >= currentState.ply ? null : next;
     applyMatchState(currentState, false);
   };
-  document.getElementById('btn-nav-live').onclick = () => { if (currentState) { viewingPly = null; applyMatchState(currentState, false); } };
+  document.getElementById('btn-nav-live').onclick = () => { stopReplay(); if (currentState) { viewingPly = null; applyMatchState(currentState, false); } };
+  document.getElementById('btn-nav-play').onclick = () => {
+    if (!currentState || !currentState.moves.length) return;
+    if (replayTimer) {
+      stopReplay();
+      return;
+    }
+    if (viewingPly === null || viewingPly >= currentState.ply) {
+      viewingPly = 0;
+      applyMatchState(currentState, false);
+    }
+    document.getElementById('btn-nav-play').textContent = 'Pause';
+    replayTimer = setInterval(() => {
+      if (!currentState) { stopReplay(); return; }
+      const next = (viewingPly === null ? currentState.ply : viewingPly) + 1;
+      if (next >= currentState.ply) {
+        viewingPly = null;
+        applyMatchState(currentState, true);
+        stopReplay();
+      } else {
+        viewingPly = next;
+        applyMatchState(currentState, true);
+      }
+    }, 850);
+  };
+
+  // Admin Team Add, Knockout & Scoring forms
+  document.getElementById('admin-reg-team-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('admin-reg-team-name').value.trim();
+    if (!name) return;
+    try {
+      const res = await ApiClient.adminRegisterTeam(name, getAdminKey());
+      document.getElementById('admin-reg-team-name').value = '';
+      const box = document.getElementById('admin-team-key-box');
+      box.classList.remove('hidden');
+      box.innerHTML = `Created <strong>${res.team_name}</strong> (${res.team_id}) — Key: <span class="code-chip" id="cp-adm-tkey">${res.team_key}</span>`;
+      document.getElementById('cp-adm-tkey').onclick = () => copyText(res.team_key, 'Team Key copied');
+      showToast(`Added team ${res.team_name}`, 'success');
+      refreshData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('admin-knockout-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const checked = Array.from(document.querySelectorAll('#ko-teams-list input:checked')).map((el) => el.value);
+    if (checked.length < 2) {
+      showToast('Select at least 2 teams for knockout', 'error');
+      return;
+    }
+    const mins = parseFloat(document.getElementById('ko-mins').value) || 5;
+    const inc = parseFloat(document.getElementById('ko-inc').value) || 0;
+    try {
+      const res = await ApiClient.createKnockout({
+        team_ids: checked,
+        round_name: document.getElementById('ko-round').value.trim() || 'Knockout',
+        initial_ms: Math.max(1000, Math.round(mins * 60_000)),
+        increment_ms: Math.max(0, Math.round(inc * 1000)),
+        shuffle: document.getElementById('ko-shuffle').checked,
+      }, getAdminKey());
+      const byeMsg = res.bye_team_id ? ` (Bye: ${res.bye_team_id})` : '';
+      showToast(`Created ${res.matches_created.length} knockout matches${byeMsg}`, 'success');
+      refreshData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('admin-scoring-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await ApiClient.updateScoring({
+        win_points: parseFloat(document.getElementById('score-win').value) || 0,
+        draw_points: parseFloat(document.getElementById('score-draw').value) || 0,
+        loss_points: parseFloat(document.getElementById('score-loss').value) || 0,
+      }, getAdminKey());
+      showToast('Pointing scheme updated', 'success');
+      refreshData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
 
   document.addEventListener('keydown', (e) => {
     if (!currentState || e.target.tagName === 'INPUT') return;

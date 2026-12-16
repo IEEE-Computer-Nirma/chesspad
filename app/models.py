@@ -57,10 +57,27 @@ class RegisterTeamResponse(BaseModel):
     created_at_iso: str
 
 
+class ScoringConfig(BaseModel):
+    win_points: float = Field(default=1.0, ge=0.0, le=100.0)
+    draw_points: float = Field(default=0.5, ge=0.0, le=100.0)
+    loss_points: float = Field(default=0.0, ge=0.0, le=100.0)
+
+
+class KnockoutRequest(BaseModel):
+    team_ids: list[str] = Field(..., min_length=2)
+    round_name: str = Field(default="Round 1", min_length=1, max_length=40)
+    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000)
+    increment_ms: int = Field(default=0, ge=0, le=300_000)
+    untimed: bool = Field(default=False)
+    shuffle: bool = Field(default=True)
+    clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE)
+
+
 class TeamPublicInfo(BaseModel):
     team_id: str
     team_name: str
     created_at_iso: str
+    is_deleted: bool = False
 
 
 class VerifyTeamRequest(BaseModel):
@@ -88,7 +105,6 @@ class CreateMatchRequest(BaseModel):
     untimed: bool = Field(default=False, description="If true, clocks are disabled.")
     start_fen: Optional[str] = Field(default=None, description="Optional custom starting FEN.")
     clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE, description="When the clock begins ticking.")
-    first_move_timeout_ms: int = Field(default=150_000, ge=0, le=900_000, description="Grace timeout (ms) for White's first move in first_move mode (0 = disabled). Default 150,000 ms (2.5 min).")
     auto_claim_draw: bool = Field(default=False, description="Automatically draw on 3-fold repetition or 50-move rule.")
     metadata: Optional[dict] = Field(default=None, description="Optional arbitrary match metadata (e.g. tournament_id, model names).")
 
@@ -205,20 +221,7 @@ class AdminMatchCredential(BaseModel):
     white_token: Optional[str] = None
     black_token: Optional[str] = None
     created_at_iso: str
-
-
-class BatchPairingsRequest(BaseModel):
-    team_ids: list[str] = Field(..., min_length=2, max_length=32)
-    round_prefix: str = Field(default="Round 1", max_length=40)
-    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000)
-    increment_ms: int = Field(default=0, ge=0, le=300_000)
-    untimed: bool = Field(default=False)
-    clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE)
-    first_move_timeout_ms: int = Field(default=150_000, ge=0, le=900_000)
-
-
-class AdminSettingsRequest(BaseModel):
-    registration_open: bool
+    is_deleted: bool = False
 
 
 class JoinMatchResponse(BaseModel):

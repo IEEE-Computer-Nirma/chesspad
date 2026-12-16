@@ -48,36 +48,6 @@ const ApiClient = {
     return this.request('/api/admin/matches', { headers });
   },
 
-  rotateTeamKey(teamId, adminKey = '') {
-    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
-    return this.request(`/api/admin/teams/${encodeURIComponent(teamId)}/rotate-key`, {
-      method: 'POST',
-      headers,
-    });
-  },
-
-  createPairings(payload, adminKey = '') {
-    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
-    return this.request('/api/admin/pairings', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-  },
-
-  getSettings() {
-    return this.request('/api/admin/settings');
-  },
-
-  updateSettings(payload, adminKey = '') {
-    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
-    return this.request('/api/admin/settings', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-  },
-
   lookupCode(code) {
     return this.request(`/api/lookup?code=${encodeURIComponent(code)}`);
   },
@@ -145,6 +115,62 @@ const ApiClient = {
   clearAllMatches(adminKey = '') {
     const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
     return this.request('/api/matches?confirm=true', { method: 'DELETE', headers });
+  },
+
+  restoreMatch(matchId, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request(`/api/admin/matches/${encodeURIComponent(matchId)}/restore`, { method: 'POST', headers });
+  },
+
+  listAdminTeams(adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/teams', { headers });
+  },
+
+  adminRegisterTeam(teamName, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/teams', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ team_name: teamName }),
+    });
+  },
+
+  rotateTeamKey(teamId, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request(`/api/admin/teams/${encodeURIComponent(teamId)}/rotate-key`, { method: 'POST', headers });
+  },
+
+  softDeleteTeam(teamId, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request(`/api/admin/teams/${encodeURIComponent(teamId)}`, { method: 'DELETE', headers });
+  },
+
+  restoreTeam(teamId, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request(`/api/admin/teams/${encodeURIComponent(teamId)}/restore`, { method: 'POST', headers });
+  },
+
+  getScoring() {
+    return this.request('/api/admin/scoring');
+  },
+
+  updateScoring(cfg, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/scoring', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(cfg),
+    });
+  },
+
+  createKnockout(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/knockout', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
   },
 
   submitMove(matchId, token, move, expectedPly = null) {

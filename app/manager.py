@@ -19,12 +19,12 @@ from app.engine import ChessEngine, EngineError
 from app.hf_sync import HFDatasetSync
 from app.models import (
     AdminMatchCredential,
-    BatchPairingsRequest,
     ClockStartMode,
     CreateMatchRequest,
     CreateMatchResponse,
     JoinMatchRequest,
     JoinMatchResponse,
+    KnockoutRequest,
     MatchStateResponse,
     MatchResultLogEntry,
     MatchStatus,
@@ -32,6 +32,7 @@ from app.models import (
     MoveRecord,
     PlayerSlot,
     RegisterTeamResponse,
+    ScoringConfig,
     SeatType,
     StandingEntry,
     TeamPublicInfo,
@@ -80,7 +81,6 @@ class MatchSession:
         engine: ChessEngine,
         clock: ChessClock,
         clock_start_mode: ClockStartMode,
-        first_move_timeout_ms: int = 150_000,
         auto_claim_draw: bool,
         white_name: Optional[str],
         black_name: Optional[str],
@@ -104,13 +104,13 @@ class MatchSession:
         moves: Optional[list[MoveRecord]] = None,
         created_at_iso: Optional[str] = None,
         updated_at_iso: Optional[str] = None,
+        deleted_at_iso: Optional[str] = None,
         metadata: Optional[dict] = None,
     ) -> None:
         self.match_id = match_id
         self.engine = engine
         self.clock = clock
         self.clock_start_mode = clock_start_mode
-        self.first_move_timeout_ms = first_move_timeout_ms
         self.auto_claim_draw = auto_claim_draw
         self.white_name = white_name
         self.black_name = black_name
@@ -134,6 +134,7 @@ class MatchSession:
         self.moves: list[MoveRecord] = moves or []
         self.created_at_iso = created_at_iso or utc_now_iso()
         self.updated_at_iso = updated_at_iso or self.created_at_iso
+        self.deleted_at_iso = deleted_at_iso
         self.metadata = metadata
 
         self.lock = asyncio.Lock()
@@ -273,7 +274,8 @@ class MatchManager:
         self.teams: dict[str, dict] = {}
         self.teams_by_key_hash: dict[str, str] = {}
         self.historical_results: list[MatchResultLogEntry] = []
-        self.registration_open: bool = settings.registration_open
+        saved_scoring = self.storage.load_setting("scoring")
+        self.scoring = ScoringConfig(**saved_scoring) if saved_scoring else ScoringConfig()
 
     def _index_team(self, row: dict) -> None:
         self.teams[row["team_id"]] = row
@@ -283,11 +285,12 @@ class MatchManager:
         if not raw_key:
             return None
         tid = self.teams_by_key_hash.get(_hash_key(raw_key.strip()))
-        return self.teams.get(tid) if tid else None
+        team = self.teams.get(tid) if tid else None
+        if team and team.get("deleted_at_iso"):
+            return None
+        return team
 
     async def register_team(self, team_name: str) -> RegisterTeamResponse:
-        if not self.registration_open:
-            raise EngineError("REGISTRATION_CLOSED", "Team registration is currently closed by the organizer.", status_code=403)
         lower = team_name.lower()
         for t in self.teams.values():
             if t["team_name"].lower() == lower:
@@ -334,11 +337,22 @@ class MatchManager:
             created_at_iso=team["created_at_iso"],
         )
 
+    def list_teams(self, include_deleted: bool = False) -> list[TeamPublicInfo]:
+        return [
+            TeamPublicInfo(
+                team_id=t["team_id"],
+                team_name=t["team_name"],
+                created_at_iso=t["created_at_iso"],
+                is_deleted=bool(t.get("deleted_at_iso")),
+            )
+            for t in self.teams.values()
+            if include_deleted or not t.get("deleted_at_iso")
+        ]
+
     async def rotate_team_key(self, team_id: str) -> RegisterTeamResponse:
         team = self.teams.get(team_id)
         if not team:
             raise EngineError("TEAM_NOT_FOUND", f"Team '{team_id}' not found.", status_code=404)
-
         old_hash = team["team_key_hash"]
         self.teams_by_key_hash.pop(old_hash, None)
 
@@ -347,10 +361,8 @@ class MatchManager:
         team["team_key_hash"] = new_hash
         self.teams_by_key_hash[new_hash] = team_id
         self.storage.save_team(team_id, team["team_name"], new_hash, team["created_at_iso"])
-
         if self.hf_sync.enabled:
             asyncio.create_task(self.hf_sync.upload_teams(list(self.teams.values())))
-
         return RegisterTeamResponse(
             team_id=team_id,
             team_name=team["team_name"],
@@ -358,45 +370,27 @@ class MatchManager:
             created_at_iso=team["created_at_iso"],
         )
 
-    async def create_round_robin_pairings(self, req: BatchPairingsRequest) -> list[CreateMatchResponse]:
-        # Validate all team IDs first
-        unique_ids: list[str] = []
-        for tid in req.team_ids:
-            if tid not in self.teams:
-                raise EngineError("TEAM_NOT_FOUND", f"Team '{tid}' not found.", status_code=404)
-            if tid not in unique_ids:
-                unique_ids.append(tid)
-        if len(unique_ids) < 2:
-            raise EngineError("INVALID_PAIRINGS", "At least 2 distinct teams are required.", status_code=400)
+    def soft_delete_team(self, team_id: str) -> dict:
+        team = self.teams.get(team_id)
+        if not team:
+            raise EngineError("TEAM_NOT_FOUND", f"Team '{team_id}' not found.", status_code=404)
+        now = utc_now_iso()
+        team["deleted_at_iso"] = now
+        self.storage.soft_delete_team(team_id, now)
+        return {"deleted": team_id, "soft": True}
 
-        created: list[CreateMatchResponse] = []
-        for i in range(len(unique_ids)):
-            for j in range(i + 1, len(unique_ids)):
-                w_id, b_id = unique_ids[i], unique_ids[j]
-                if (i + j) % 2 == 1:
-                    w_id, b_id = b_id, w_id
-                m_req = CreateMatchRequest(
-                    white_team_id=w_id,
-                    black_team_id=b_id,
-                    initial_ms=req.initial_ms,
-                    increment_ms=req.increment_ms,
-                    untimed=req.untimed,
-                    clock_start_mode=req.clock_start_mode,
-                    first_move_timeout_ms=req.first_move_timeout_ms,
-                    metadata={"round": req.round_prefix},
-                )
-                created.append(await self.create_match(m_req))
-        return created
+    def restore_team(self, team_id: str) -> dict:
+        team = self.teams.get(team_id)
+        if not team:
+            raise EngineError("TEAM_NOT_FOUND", f"Team '{team_id}' not found.", status_code=404)
+        team["deleted_at_iso"] = None
+        self.storage.restore_team(team_id)
+        return {"restored": team_id}
 
-    def list_teams(self) -> list[TeamPublicInfo]:
-        return [
-            TeamPublicInfo(
-                team_id=t["team_id"],
-                team_name=t["team_name"],
-                created_at_iso=t["created_at_iso"],
-            )
-            for t in self.teams.values()
-        ]
+    def update_scoring(self, cfg: ScoringConfig) -> ScoringConfig:
+        self.scoring = cfg
+        self.storage.save_setting("scoring", cfg.model_dump())
+        return self.scoring
 
     def load_from_storage(self) -> None:
         for t in self.storage.load_all_teams():
@@ -479,6 +473,7 @@ class MatchManager:
                     moves=moves,
                     created_at_iso=row["created_at_iso"],
                     updated_at_iso=row["updated_at_iso"],
+                    deleted_at_iso=row.get("deleted_at_iso"),
                     metadata=json.loads(row["metadata_json"]) if row["metadata_json"] else None,
                 )
                 self.sessions[session.match_id] = session
@@ -503,37 +498,47 @@ class MatchManager:
         async with session.lock:
             self._cancel_timeout(session)
             session.clock.stop()
+            session.deleted_at_iso = utc_now_iso()
             for ws in list(session.websockets):
                 try:
-                    await ws.close(code=1000, reason="Match deleted")
+                    await ws.close(code=1000, reason="Match archived")
                 except Exception:
                     pass
             session.websockets.clear()
 
-        self.sessions.pop(match_id, None)
-        self.storage.delete_match(match_id)
-        return {"deleted": match_id}
+        self.storage.soft_delete_match(match_id, session.deleted_at_iso)
+        return {"deleted": match_id, "soft": True}
+
+    def restore_match(self, match_id: str) -> dict:
+        session = self.get_session(match_id)
+        session.deleted_at_iso = None
+        self.storage.restore_match(match_id)
+        return {"restored": match_id}
 
     async def clear_all_matches(self, token: Optional[str]) -> dict:
         if settings.admin_api_key:
             if not (token and secrets.compare_digest(token, settings.admin_api_key)):
                 raise EngineError("UNAUTHORIZED", "Valid ADMIN_API_KEY required to clear all matches.", status_code=401)
 
-        count = len(self.sessions)
+        now = utc_now_iso()
+        count = 0
         for session in list(self.sessions.values()):
+            if session.deleted_at_iso:
+                continue
+            count += 1
             self._cancel_timeout(session)
             session.clock.stop()
+            session.deleted_at_iso = now
             for ws in list(session.websockets):
                 try:
-                    await ws.close(code=1000, reason="Server data cleared")
+                    await ws.close(code=1000, reason="Matches archived")
                 except Exception:
                     pass
             session.websockets.clear()
 
-        self.sessions.clear()
         self.historical_results.clear()
-        self.storage.clear_all()
-        return {"cleared": count}
+        self.storage.soft_delete_all_matches(now)
+        return {"cleared": count, "soft": True}
 
     def get_session(self, match_id: str) -> MatchSession:
         session = self.sessions.get(match_id)
@@ -551,7 +556,8 @@ class MatchManager:
         active_matches = [
             s.to_summary_response().model_dump()
             for s in self.sessions.values()
-            if s.status in (MatchStatus.ACTIVE, MatchStatus.WAITING)
+            if not s.deleted_at_iso
+            and s.status in (MatchStatus.ACTIVE, MatchStatus.WAITING)
             and (s.white_team_id == team_id or s.black_team_id == team_id)
         ]
         completed_matches = [
@@ -569,12 +575,13 @@ class MatchManager:
             w = r.get("winner")
             if w == "draw":
                 draws += 1
-                points += 0.5
+                points += self.scoring.draw_points
             elif (w == "white" and is_white) or (w == "black" and not is_white):
                 wins += 1
-                points += 1.0
+                points += self.scoring.win_points
             elif w in ("white", "black"):
                 losses += 1
+                points += self.scoring.loss_points
         played = wins + draws + losses
         return {
             "team": TeamPublicInfo(
@@ -595,14 +602,14 @@ class MatchManager:
         }
 
     def list_matches(self, status: Optional[MatchStatus] = None, limit: int = 50) -> list[MatchSummaryResponse]:
-        items = list(self.sessions.values())
+        items = [s for s in self.sessions.values() if not s.deleted_at_iso]
         if status is not None:
             items = [s for s in items if s.status == status]
         items.sort(key=lambda s: s.updated_at_iso, reverse=True)
         return [s.to_summary_response() for s in items[:limit]]
 
     def get_results_log(self, round_filter: Optional[str] = None) -> list[MatchResultLogEntry]:
-        completed = [s for s in self.sessions.values() if s.status == MatchStatus.COMPLETED]
+        completed = [s for s in self.sessions.values() if not s.deleted_at_iso and s.status == MatchStatus.COMPLETED]
         entries = [
             MatchResultLogEntry(
                 match_id=s.match_id,
@@ -646,17 +653,19 @@ class MatchManager:
             b["played"] += 1
             if row.winner == "white":
                 w["wins"] += 1
-                w["points"] += 1.0
+                w["points"] += self.scoring.win_points
                 b["losses"] += 1
+                b["points"] += self.scoring.loss_points
             elif row.winner == "black":
                 b["wins"] += 1
-                b["points"] += 1.0
+                b["points"] += self.scoring.win_points
                 w["losses"] += 1
+                w["points"] += self.scoring.loss_points
             elif row.winner == "draw":
                 w["draws"] += 1
                 b["draws"] += 1
-                w["points"] += 0.5
-                b["points"] += 0.5
+                w["points"] += self.scoring.draw_points
+                b["points"] += self.scoring.draw_points
 
         standings = [
             StandingEntry(
@@ -684,7 +693,7 @@ class MatchManager:
             is_public_join=session.is_public_join,
         )
 
-    def list_admin_credentials(self) -> list[AdminMatchCredential]:
+    def list_admin_credentials(self, include_deleted: bool = True) -> list[AdminMatchCredential]:
         items = sorted(self.sessions.values(), key=lambda s: s.created_at_iso, reverse=True)
         return [
             AdminMatchCredential(
@@ -700,9 +709,41 @@ class MatchManager:
                 white_token=s.white_token,
                 black_token=s.black_token,
                 created_at_iso=s.created_at_iso,
+                is_deleted=bool(s.deleted_at_iso),
             )
             for s in items
+            if include_deleted or not s.deleted_at_iso
         ]
+
+    async def create_knockout_round(self, req: KnockoutRequest) -> dict:
+        valid_ids = [tid for tid in req.team_ids if tid in self.teams and not self.teams[tid].get("deleted_at_iso")]
+        if len(valid_ids) < 2:
+            raise EngineError("NOT_ENOUGH_TEAMS", "At least 2 active registered teams are required.", status_code=400)
+        ordered = list(valid_ids)
+        if req.shuffle:
+            secrets.SystemRandom().shuffle(ordered)
+
+        bye_team_id = ordered.pop() if len(ordered) % 2 == 1 else None
+        created = []
+        for i in range(0, len(ordered), 2):
+            res = await self.create_match(
+                CreateMatchRequest(
+                    white_team_id=ordered[i],
+                    black_team_id=ordered[i + 1],
+                    initial_ms=req.initial_ms,
+                    increment_ms=req.increment_ms,
+                    untimed=req.untimed,
+                    clock_start_mode=req.clock_start_mode,
+                    metadata={"round": req.round_name, "format": "knockout"},
+                )
+            )
+            created.append(res.match.match_id)
+
+        return {
+            "round_name": req.round_name,
+            "matches_created": created,
+            "bye_team_id": bye_team_id,
+        }
 
     def lookup_code(self, code: str) -> dict:
         cleaned = code.strip()
@@ -768,32 +809,6 @@ class MatchManager:
                 return
 
         session.timeout_task = asyncio.create_task(_watchdog())
-
-    def _schedule_first_move_timeout(self, session: MatchSession) -> None:
-        self._cancel_timeout(session)
-        if (
-            session.status != MatchStatus.ACTIVE
-            or session.engine.ply > 0
-            or session.clock.untimed
-            or session.clock_start_mode != ClockStartMode.FIRST_MOVE
-            or session.first_move_timeout_ms <= 0
-        ):
-            return
-
-        grace_sec = session.first_move_timeout_ms / 1000.0
-
-        async def _grace_watchdog() -> None:
-            try:
-                await asyncio.sleep(grace_sec)
-                async with session.lock:
-                    if session.status != MatchStatus.ACTIVE or session.engine.ply > 0:
-                        return
-                    self._apply_timeout_locked(session, "white")
-                await self._notify(session, "game_over", {"reason": "first_move_timeout"})
-            except asyncio.CancelledError:
-                return
-
-        session.timeout_task = asyncio.create_task(_grace_watchdog())
 
     def _resolve_actor_side(self, session: MatchSession, token: Optional[str]) -> Optional[Literal["white", "black"]]:
         team = self.resolve_team_by_key(token)
@@ -907,7 +922,6 @@ class MatchManager:
             engine=engine,
             clock=clock,
             clock_start_mode=req.clock_start_mode,
-            first_move_timeout_ms=req.first_move_timeout_ms,
             auto_claim_draw=req.auto_claim_draw,
             white_name=white_name,
             black_name=black_name,
@@ -930,8 +944,6 @@ class MatchManager:
         if both_joined and req.clock_start_mode == ClockStartMode.BOTH_JOINED:
             session.clock.start(session.engine.turn)
             self._schedule_timeout(session)
-        elif both_joined and req.clock_start_mode == ClockStartMode.FIRST_MOVE:
-            self._schedule_first_move_timeout(session)
 
         self.sessions[match_id] = session
         self._persist(session)
@@ -1040,8 +1052,6 @@ class MatchManager:
                 if session.clock_start_mode == ClockStartMode.BOTH_JOINED and not session.clock.running:
                     session.clock.start(session.engine.turn)
                     self._schedule_timeout(session)
-                elif session.clock_start_mode == ClockStartMode.FIRST_MOVE and session.engine.ply == 0:
-                    self._schedule_first_move_timeout(session)
 
             session.updated_at_iso = utc_now_iso()
             self._persist(session)

@@ -356,46 +356,43 @@ async def test_team_registration_strict_auth_and_hf_sync(client: httpx.AsyncClie
 
 
 @pytest.mark.asyncio
-async def test_rotate_key_pairings_registration_toggle_and_first_move_grace(client: httpx.AsyncClient):
-    t1 = (await client.post("/api/teams/register", json={"team_name": "Team One"})).json()
-    t2 = (await client.post("/api/teams/register", json={"team_name": "Team Two"})).json()
-    t3 = (await client.post("/api/teams/register", json={"team_name": "Team Three"})).json()
+async def test_soft_delete_knockout_scoring_and_key_rotation(client: httpx.AsyncClient):
+    # Register 3 teams via Admin
+    t1 = (await client.post("/api/admin/teams", json={"team_name": "Team One"})).json()
+    t2 = (await client.post("/api/admin/teams", json={"team_name": "Team Two"})).json()
+    t3 = (await client.post("/api/admin/teams", json={"team_name": "Team Three"})).json()
 
-    # Rotate key for Team One
+    # Rotate key for Team One -> old key invalid, new key valid
     rot = (await client.post(f"/api/admin/teams/{t1['team_id']}/rotate-key")).json()
     assert rot["team_key"] != t1["team_key"]
     assert (await client.post("/api/teams/verify", json={"team_key": t1["team_key"]})).status_code == 401
     assert (await client.post("/api/teams/verify", json={"team_key": rot["team_key"]})).status_code == 200
 
-    # Close registration
-    set_res = await client.post("/api/admin/settings", json={"registration_open": False})
-    assert set_res.status_code == 200
-    assert set_res.json()["registration_open"] is False
-    closed = await client.post("/api/teams/register", json={"team_name": "Team Four"})
-    assert closed.status_code == 403
+    # Custom pointing scheme (3 / 1 / 0)
+    sc = await client.put("/api/admin/scoring", json={"win_points": 3.0, "draw_points": 1.0, "loss_points": 0.0})
+    assert sc.status_code == 200
+    assert sc.json()["win_points"] == 3.0
 
-    # Batch round-robin pairings for 3 teams -> 3 matches
-    pairings = await client.post(
-        "/api/admin/pairings",
-        json={"team_ids": [t1["team_id"], t2["team_id"], t3["team_id"]], "round_prefix": "Swiss R1"},
-    )
-    assert pairings.status_code == 201
-    assert len(pairings.json()) == 3
-
-    # First-move grace timeout (50ms in test) forfeits White if no move made
-    grace_match = (await client.post(
-        "/api/matches",
-        json={
-            "white_team_id": t1["team_id"],
-            "black_team_id": t2["team_id"],
-            "initial_ms": 60_000,
-            "clock_start_mode": "first_move",
-            "first_move_timeout_ms": 50,
-        },
+    # Knockout round with 3 teams -> 1 match + 1 bye
+    ko = (await client.post(
+        "/api/admin/knockout",
+        json={"team_ids": [t1["team_id"], t2["team_id"], t3["team_id"]], "round_name": "SF", "shuffle": False},
     )).json()
-    g_mid = grace_match["match"]["match_id"]
-    await asyncio.sleep(0.1)
-    g_state = (await client.get(f"/api/matches/{g_mid}")).json()
-    assert g_state["status"] == "completed"
-    assert g_state["winner"] == "black"
-    assert g_state["termination"] == "timeout"
+    assert len(ko["matches_created"]) == 1
+    assert ko["bye_team_id"] == t3["team_id"]
+
+    mid = ko["matches_created"][0]
+    # Team Two resigns -> Team One gets 3.0 points
+    await client.post(f"/api/matches/{mid}/resign", headers={"Authorization": f"Bearer {t2['team_key']}"})
+    standings = (await client.get("/api/standings")).json()
+    assert standings[0]["player_name"] == "Team One"
+    assert standings[0]["points"] == 3.0
+
+    # Soft delete match -> hidden from public, visible in admin, restorable
+    await client.delete(f"/api/matches/{mid}")
+    assert (await client.get("/api/matches")).json() == []
+    admin_list = (await client.get("/api/admin/matches?include_deleted=true")).json()
+    assert any(m["match_id"] == mid and m["is_deleted"] is True for m in admin_list)
+
+    await client.post(f"/api/admin/matches/{mid}/restore")
+    assert len((await client.get("/api/matches")).json()) == 1
