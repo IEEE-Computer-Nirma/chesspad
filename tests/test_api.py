@@ -216,3 +216,55 @@ async def test_competition_results_standings_and_csv(client: httpx.AsyncClient):
     assert clear_res.json()["cleared"] == 1
     assert (await client.get("/api/matches")).json() == []
     assert (await client.get("/api/standings")).json() == []
+
+
+@pytest.mark.asyncio
+async def test_memorable_passcodes_lookup_and_admin_sheet(client: httpx.AsyncClient):
+    # Create Human vs Agent match with custom memorable passcodes
+    created = (await client.post(
+        "/api/matches",
+        json={
+            "white_name": "Agent-One",
+            "white_type": "agent",
+            "white_passcode": "alpha-101",
+            "black_type": "human",
+            "black_passcode": "human-202",
+            "untimed": True,
+            "metadata": {"round": "Semifinal"},
+        },
+    )).json()
+    mid = created["match"]["match_id"]
+    assert created["white_passcode"] == "alpha-101"
+    assert created["black_passcode"] == "human-202"
+
+    # Lookup by passcode
+    lk = (await client.get("/api/lookup?code=human-202")).json()
+    assert lk["match_id"] == mid
+    assert lk["side"] == "black"
+
+    # Joining without passcode fails on locked seat
+    bad_join = await client.post(f"/api/matches/{mid}/join", json={"player_name": "Intruder", "side": "black"})
+    assert bad_join.status_code == 401
+
+    # Joining with passcode succeeds
+    good_join = (await client.post(
+        f"/api/matches/{mid}/join",
+        json={"player_name": "DeepHuman", "passcode": "human-202", "side": "auto"},
+    )).json()
+    assert good_join["side"] == "black"
+    assert good_join["match"]["status"] == "active"
+
+    # Agent can use memorable passcode directly as Bearer token!
+    mv = await client.post(
+        f"/api/matches/{mid}/moves",
+        headers={"Authorization": "Bearer alpha-101"},
+        json={"move": "e2e4", "expected_ply": 0},
+    )
+    assert mv.status_code == 200
+    assert mv.json()["ply"] == 1
+
+    # Admin credentials sheet includes passcodes
+    admin_list = (await client.get("/api/admin/matches")).json()
+    assert len(admin_list) == 1
+    assert admin_list[0]["white_passcode"] == "alpha-101"
+    assert admin_list[0]["black_passcode"] == "human-202"

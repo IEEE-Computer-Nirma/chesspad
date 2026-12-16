@@ -11,9 +11,21 @@ from fastapi.responses import PlainTextResponse
 
 from app.config import settings
 from app.engine import EngineError
-from app.models import MatchResultLogEntry, StandingEntry
+from app.models import AdminMatchCredential, MatchResultLogEntry, StandingEntry
 
 router = APIRouter(prefix="/api", tags=["Competition"])
+
+
+def _check_admin(authorization: Optional[str], x_admin_key: Optional[str]) -> None:
+    import secrets
+
+    if not settings.admin_api_key:
+        return
+    provided = x_admin_key.strip() if x_admin_key else None
+    if not provided and authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not (provided and secrets.compare_digest(provided, settings.admin_api_key)):
+        raise EngineError("UNAUTHORIZED", "Invalid admin password.", status_code=401)
 
 
 @router.post("/admin/verify", summary="Verify organizer admin password")
@@ -21,16 +33,26 @@ async def verify_admin_key(
     authorization: Optional[str] = Header(default=None),
     x_admin_key: Optional[str] = Header(default=None),
 ) -> dict:
-    import secrets
+    _check_admin(authorization, x_admin_key)
+    return {"authorized": True, "password_configured": bool(settings.admin_api_key)}
 
-    if not settings.admin_api_key:
-        return {"authorized": True, "password_configured": False}
-    provided = x_admin_key.strip() if x_admin_key else None
-    if not provided and authorization and authorization.lower().startswith("bearer "):
-        provided = authorization[7:].strip()
-    if not (provided and secrets.compare_digest(provided, settings.admin_api_key)):
-        raise EngineError("UNAUTHORIZED", "Invalid admin password.", status_code=401)
-    return {"authorized": True, "password_configured": True}
+
+@router.get("/admin/matches", response_model=list[AdminMatchCredential], summary="List all matches with passcodes and tokens (Admin only)")
+async def list_admin_matches(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> list[AdminMatchCredential]:
+    _check_admin(authorization, x_admin_key)
+    return request.app.state.manager.list_admin_credentials()
+
+
+@router.get("/lookup", summary="Resolve a Match ID or memorable passcode")
+async def lookup_match_or_passcode(
+    request: Request,
+    code: str = Query(..., min_length=2, max_length=64),
+) -> dict:
+    return request.app.state.manager.lookup_code(code)
 
 
 @router.get("/results", response_model=list[MatchResultLogEntry], summary="List completed matchoff results")

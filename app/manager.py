@@ -15,6 +15,7 @@ from app.clock import ChessClock
 from app.config import settings
 from app.engine import ChessEngine, EngineError
 from app.models import (
+    AdminMatchCredential,
     ClockStartMode,
     CreateMatchRequest,
     CreateMatchResponse,
@@ -26,6 +27,7 @@ from app.models import (
     MatchSummaryResponse,
     MoveRecord,
     PlayerSlot,
+    SeatType,
     StandingEntry,
     TerminationReason,
 )
@@ -38,6 +40,19 @@ def utc_now_iso() -> str:
 
 def _new_token(prefix: str) -> str:
     return f"{prefix}_{secrets.token_urlsafe(18)}"
+
+
+_WORDS = (
+    "tiger", "eagle", "falcon", "knight", "rook", "bishop", "crown", "castle",
+    "spark", "comet", "nova", "atlas", "orbit", "prism", "pulse", "zenith",
+)
+
+
+def _new_passcode(side: Literal["white", "black"]) -> str:
+    prefix = "w" if side == "white" else "b"
+    word = secrets.choice(_WORDS)
+    num = secrets.randbelow(90) + 10
+    return f"{prefix}-{word}-{num}"
 
 
 class MatchSession:
@@ -53,10 +68,15 @@ class MatchSession:
         auto_claim_draw: bool,
         white_name: Optional[str],
         black_name: Optional[str],
+        white_type: SeatType = "agent",
+        black_type: SeatType = "agent",
         white_joined: bool,
         black_joined: bool,
         white_token: Optional[str],
         black_token: Optional[str],
+        white_passcode: Optional[str] = None,
+        black_passcode: Optional[str] = None,
+        is_public_join: bool = False,
         admin_token: str,
         status: MatchStatus,
         result: Literal["1-0", "0-1", "1/2-1/2", "*"] = "*",
@@ -75,10 +95,15 @@ class MatchSession:
         self.auto_claim_draw = auto_claim_draw
         self.white_name = white_name
         self.black_name = black_name
+        self.white_type: SeatType = white_type
+        self.black_type: SeatType = black_type
         self.white_joined = white_joined
         self.black_joined = black_joined
         self.white_token = white_token
         self.black_token = black_token
+        self.white_passcode = white_passcode
+        self.black_passcode = black_passcode
+        self.is_public_join = is_public_join
         self.admin_token = admin_token
         self.status = status
         self.result: Literal["1-0", "0-1", "1/2-1/2", "*"] = result
@@ -100,7 +125,11 @@ class MatchSession:
             return None
         if self.white_token and secrets.compare_digest(token, self.white_token):
             return "white"
+        if self.white_passcode and secrets.compare_digest(token, self.white_passcode):
+            return "white"
         if self.black_token and secrets.compare_digest(token, self.black_token):
+            return "black"
+        if self.black_passcode and secrets.compare_digest(token, self.black_passcode):
             return "black"
         return None
 
@@ -130,8 +159,18 @@ class MatchSession:
             draw_offered_by=self.draw_offered_by,
             clock_start_mode=self.clock_start_mode,
             auto_claim_draw=self.auto_claim_draw,
-            white=PlayerSlot(name=self.white_name, joined=self.white_joined),
-            black=PlayerSlot(name=self.black_name, joined=self.black_joined),
+            white=PlayerSlot(
+                name=self.white_name,
+                joined=self.white_joined,
+                seat_type=self.white_type,
+                has_passcode=bool(self.white_passcode),
+            ),
+            black=PlayerSlot(
+                name=self.black_name,
+                joined=self.black_joined,
+                seat_type=self.black_type,
+                has_passcode=bool(self.black_passcode),
+            ),
             clock=clock_snap,
             board_ascii=self.engine.board_ascii(),
             legal_moves_uci=[] if is_finished else self.engine.legal_moves_uci(),
@@ -163,8 +202,18 @@ class MatchSession:
             termination=self.termination,
             turn=self.engine.turn,
             ply=self.engine.ply,
-            white=PlayerSlot(name=self.white_name, joined=self.white_joined),
-            black=PlayerSlot(name=self.black_name, joined=self.black_joined),
+            white=PlayerSlot(
+                name=self.white_name,
+                joined=self.white_joined,
+                seat_type=self.white_type,
+                has_passcode=bool(self.white_passcode),
+            ),
+            black=PlayerSlot(
+                name=self.black_name,
+                joined=self.black_joined,
+                seat_type=self.black_type,
+                has_passcode=bool(self.black_passcode),
+            ),
             untimed=clock_snap.untimed,
             initial_ms=clock_snap.initial_ms,
             increment_ms=clock_snap.increment_ms,
@@ -220,10 +269,15 @@ class MatchManager:
                     auto_claim_draw=bool(row["auto_claim_draw"]),
                     white_name=row["white_name"],
                     black_name=row["black_name"],
+                    white_type=row.get("white_type") or "agent",
+                    black_type=row.get("black_type") or "agent",
                     white_joined=bool(row["white_joined"]),
                     black_joined=bool(row["black_joined"]),
                     white_token=row["white_token"],
                     black_token=row["black_token"],
+                    white_passcode=row.get("white_passcode"),
+                    black_passcode=row.get("black_passcode"),
+                    is_public_join=bool(row.get("is_public_join", 0)),
                     admin_token=row["admin_token"],
                     status=MatchStatus(row["status"]),
                     result=row["result"] or "*",
@@ -375,7 +429,41 @@ class MatchManager:
             admin_token=session.admin_token,
             white_token=session.white_token,
             black_token=session.black_token,
+            white_passcode=session.white_passcode,
+            black_passcode=session.black_passcode,
+            is_public_join=session.is_public_join,
         )
+
+    def list_admin_credentials(self) -> list[AdminMatchCredential]:
+        items = sorted(self.sessions.values(), key=lambda s: s.created_at_iso, reverse=True)
+        return [
+            AdminMatchCredential(
+                match_id=s.match_id,
+                round=str(s.metadata.get("round")) if s.metadata and s.metadata.get("round") else None,
+                status=s.status,
+                white_name=s.white_name,
+                black_name=s.black_name,
+                white_type=s.white_type,
+                black_type=s.black_type,
+                white_passcode=s.white_passcode,
+                black_passcode=s.black_passcode,
+                white_token=s.white_token,
+                black_token=s.black_token,
+                created_at_iso=s.created_at_iso,
+            )
+            for s in items
+        ]
+
+    def lookup_code(self, code: str) -> dict:
+        cleaned = code.strip()
+        if cleaned in self.sessions:
+            return {"type": "match", "match_id": cleaned, "side": None}
+        for s in self.sessions.values():
+            if s.white_passcode and secrets.compare_digest(cleaned, s.white_passcode):
+                return {"type": "passcode", "match_id": s.match_id, "side": "white"}
+            if s.black_passcode and secrets.compare_digest(cleaned, s.black_passcode):
+                return {"type": "passcode", "match_id": s.match_id, "side": "black"}
+        raise EngineError("NOT_FOUND", f"No match or passcode matching '{cleaned}'.", status_code=404)
 
     async def _notify(self, session: MatchSession, event_type: str, extra: Optional[dict[str, Any]] = None) -> None:
         async with session.condition:
@@ -478,8 +566,13 @@ class MatchManager:
         admin_token = _new_token("adm")
         white_joined = req.white_name is not None
         black_joined = req.black_name is not None
-        white_token = _new_token("wht") if white_joined else None
-        black_token = _new_token("blk") if black_joined else None
+        white_type: SeatType = "open" if (not white_joined and not req.white_passcode) else req.white_type
+        black_type: SeatType = "open" if (not black_joined and not req.black_passcode) else req.black_type
+
+        white_token = _new_token("wht") if (white_joined or req.white_passcode) else None
+        black_token = _new_token("blk") if (black_joined or req.black_passcode) else None
+        white_passcode = req.white_passcode or (_new_passcode("white") if (white_joined and not req.is_public_join) else None)
+        black_passcode = req.black_passcode or (_new_passcode("black") if (black_joined and not req.is_public_join) else None)
 
         both_joined = white_joined and black_joined
         status = MatchStatus.ACTIVE if both_joined else MatchStatus.WAITING
@@ -492,10 +585,15 @@ class MatchManager:
             auto_claim_draw=req.auto_claim_draw,
             white_name=req.white_name,
             black_name=req.black_name,
+            white_type=white_type,
+            black_type=black_type,
             white_joined=white_joined,
             black_joined=black_joined,
             white_token=white_token,
             black_token=black_token,
+            white_passcode=white_passcode,
+            black_passcode=black_passcode,
+            is_public_join=req.is_public_join,
             admin_token=admin_token,
             status=status,
             metadata=req.metadata,
@@ -513,6 +611,8 @@ class MatchManager:
             admin_token=admin_token,
             white_token=white_token,
             black_token=black_token,
+            white_passcode=white_passcode,
+            black_passcode=black_passcode,
         )
 
     async def join_match(self, match_id: str, req: JoinMatchRequest) -> JoinMatchResponse:
@@ -522,33 +622,56 @@ class MatchManager:
                 raise EngineError("GAME_OVER", "Cannot join a finished match.", status_code=409)
 
             chosen_side: Optional[Literal["white", "black"]] = None
-            if req.side == "white":
-                if session.white_joined:
-                    raise EngineError("SEAT_TAKEN", "White seat is already occupied.", status_code=409)
-                chosen_side = "white"
-            elif req.side == "black":
-                if session.black_joined:
-                    raise EngineError("SEAT_TAKEN", "Black seat is already occupied.", status_code=409)
-                chosen_side = "black"
-            else:
-                open_sides: list[Literal["white", "black"]] = []
-                if not session.white_joined:
-                    open_sides.append("white")
-                if not session.black_joined:
-                    open_sides.append("black")
-                if not open_sides:
-                    raise EngineError("MATCH_FULL", "Both seats are already occupied.", status_code=409)
-                chosen_side = secrets.choice(open_sides)
+            unlocked_by_passcode = False
 
-            token = _new_token("wht" if chosen_side == "white" else "blk")
-            if chosen_side == "white":
-                session.white_name = req.player_name
-                session.white_joined = True
-                session.white_token = token
+            if req.passcode:
+                if session.white_passcode and secrets.compare_digest(req.passcode, session.white_passcode):
+                    chosen_side = "white"
+                    unlocked_by_passcode = True
+                elif session.black_passcode and secrets.compare_digest(req.passcode, session.black_passcode):
+                    chosen_side = "black"
+                    unlocked_by_passcode = True
+                else:
+                    raise EngineError("INVALID_PASSCODE", "Invalid passcode for this match.", status_code=401)
             else:
-                session.black_name = req.player_name
-                session.black_joined = True
+                if req.side == "white":
+                    if session.white_joined:
+                        raise EngineError("SEAT_TAKEN", "White seat is already occupied.", status_code=409)
+                    if session.white_passcode and not session.is_public_join and session.white_type != "open":
+                        raise EngineError("PASSCODE_REQUIRED", "White seat requires a passcode.", status_code=401)
+                    chosen_side = "white"
+                elif req.side == "black":
+                    if session.black_joined:
+                        raise EngineError("SEAT_TAKEN", "Black seat is already occupied.", status_code=409)
+                    if session.black_passcode and not session.is_public_join and session.black_type != "open":
+                        raise EngineError("PASSCODE_REQUIRED", "Black seat requires a passcode.", status_code=401)
+                    chosen_side = "black"
+                else:
+                    open_sides: list[Literal["white", "black"]] = []
+                    if not session.white_joined and (session.is_public_join or session.white_type == "open" or not session.white_passcode):
+                        open_sides.append("white")
+                    if not session.black_joined and (session.is_public_join or session.black_type == "open" or not session.black_passcode):
+                        open_sides.append("black")
+                    if not open_sides:
+                        raise EngineError("PASSCODE_REQUIRED", "No public open seats available; passcode required.", status_code=401)
+                    chosen_side = secrets.choice(open_sides)
+
+            if chosen_side == "white":
+                token = session.white_token or _new_token("wht")
+                session.white_token = token
+                if req.player_name and (not session.white_joined or not unlocked_by_passcode):
+                    session.white_name = req.player_name
+                elif not session.white_name:
+                    session.white_name = req.player_name or "White"
+                session.white_joined = True
+            else:
+                token = session.black_token or _new_token("blk")
                 session.black_token = token
+                if req.player_name and (not session.black_joined or not unlocked_by_passcode):
+                    session.black_name = req.player_name
+                elif not session.black_name:
+                    session.black_name = req.player_name or "Black"
+                session.black_joined = True
 
             if session.white_joined and session.black_joined:
                 session.status = MatchStatus.ACTIVE
@@ -559,7 +682,8 @@ class MatchManager:
             session.updated_at_iso = utc_now_iso()
             self._persist(session)
 
-        await self._notify(session, "player_joined", {"side": chosen_side, "player_name": req.player_name})
+        display_name = session.white_name if chosen_side == "white" else session.black_name
+        await self._notify(session, "player_joined", {"side": chosen_side, "player_name": display_name})
         return JoinMatchResponse(
             match=session.to_state_response(include_moves=True),
             side=chosen_side,

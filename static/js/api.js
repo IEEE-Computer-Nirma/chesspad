@@ -43,6 +43,15 @@ const ApiClient = {
     return this.request('/api/matches?limit=100');
   },
 
+  listAdminMatches(adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/matches', { headers });
+  },
+
+  lookupCode(code) {
+    return this.request(`/api/lookup?code=${encodeURIComponent(code)}`);
+  },
+
   getResults(round = '') {
     const q = round ? `?round=${encodeURIComponent(round)}` : '';
     return this.request(`/api/results${q}`);

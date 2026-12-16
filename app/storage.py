@@ -41,10 +41,15 @@ class MatchStorage:
                     start_fen TEXT NOT NULL,
                     white_name TEXT,
                     black_name TEXT,
+                    white_type TEXT DEFAULT 'agent',
+                    black_type TEXT DEFAULT 'agent',
                     white_joined INTEGER NOT NULL,
                     black_joined INTEGER NOT NULL,
                     white_token TEXT,
                     black_token TEXT,
+                    white_passcode TEXT,
+                    black_passcode TEXT,
+                    is_public_join INTEGER DEFAULT 0,
                     admin_token TEXT NOT NULL,
                     untimed INTEGER NOT NULL,
                     initial_ms INTEGER NOT NULL,
@@ -78,6 +83,21 @@ class MatchStorage:
                 CREATE INDEX IF NOT EXISTS idx_moves_match ON moves(match_id, ply);
                 """
             )
+            # Safe schema migration for existing SQLite files
+            existing_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(matches)").fetchall()
+            }
+            migrations = [
+                ("white_type", "TEXT DEFAULT 'agent'"),
+                ("black_type", "TEXT DEFAULT 'agent'"),
+                ("white_passcode", "TEXT"),
+                ("black_passcode", "TEXT"),
+                ("is_public_join", "INTEGER DEFAULT 0"),
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE matches ADD COLUMN {col_name} {col_def}")
 
     def save_match(
         self,
@@ -86,18 +106,21 @@ class MatchStorage:
         admin_token: str,
         white_token: Optional[str],
         black_token: Optional[str],
+        white_passcode: Optional[str] = None,
+        black_passcode: Optional[str] = None,
+        is_public_join: bool = False,
     ) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO matches (
                     match_id, status, result, winner, termination, turn, ply, fen, start_fen,
-                    white_name, black_name, white_joined, black_joined,
-                    white_token, black_token, admin_token,
+                    white_name, black_name, white_type, black_type, white_joined, black_joined,
+                    white_token, black_token, white_passcode, black_passcode, is_public_join, admin_token,
                     untimed, initial_ms, increment_ms, white_ms, black_ms,
                     clock_start_mode, auto_claim_draw, draw_offered_by, metadata_json,
                     created_at_iso, updated_at_iso
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(match_id) DO UPDATE SET
                     status=excluded.status,
                     result=excluded.result,
@@ -108,10 +131,15 @@ class MatchStorage:
                     fen=excluded.fen,
                     white_name=excluded.white_name,
                     black_name=excluded.black_name,
+                    white_type=excluded.white_type,
+                    black_type=excluded.black_type,
                     white_joined=excluded.white_joined,
                     black_joined=excluded.black_joined,
                     white_token=excluded.white_token,
                     black_token=excluded.black_token,
+                    white_passcode=excluded.white_passcode,
+                    black_passcode=excluded.black_passcode,
+                    is_public_join=excluded.is_public_join,
                     white_ms=excluded.white_ms,
                     black_ms=excluded.black_ms,
                     draw_offered_by=excluded.draw_offered_by,
@@ -129,10 +157,15 @@ class MatchStorage:
                     state.start_fen,
                     state.white.name,
                     state.black.name,
+                    state.white.seat_type,
+                    state.black.seat_type,
                     1 if state.white.joined else 0,
                     1 if state.black.joined else 0,
                     white_token,
                     black_token,
+                    white_passcode,
+                    black_passcode,
+                    1 if is_public_join else 0,
                     admin_token,
                     1 if state.clock.untimed else 0,
                     state.clock.initial_ms,

@@ -35,6 +35,9 @@ class ClockStartMode(str, Enum):
     BOTH_JOINED = "both_joined"
 
 
+SeatType = Literal["agent", "human", "open"]
+
+
 class ErrorResponse(BaseModel):
     code: str
     message: str
@@ -44,6 +47,11 @@ class ErrorResponse(BaseModel):
 class CreateMatchRequest(BaseModel):
     white_name: Optional[str] = Field(default=None, max_length=64, description="White player or bot name. Leave empty for open seat.")
     black_name: Optional[str] = Field(default=None, max_length=64, description="Black player or bot name. Leave empty for open seat.")
+    white_type: SeatType = Field(default="agent", description="Seat type for White: agent, human, or open.")
+    black_type: SeatType = Field(default="agent", description="Seat type for Black: agent, human, or open.")
+    white_passcode: Optional[str] = Field(default=None, max_length=48, description="Optional memorable passcode for White.")
+    black_passcode: Optional[str] = Field(default=None, max_length=48, description="Optional memorable passcode for Black.")
+    is_public_join: bool = Field(default=False, description="Allow anyone to claim open seats without a passcode.")
     initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000, description="Initial clock per side in milliseconds.")
     increment_ms: int = Field(default=0, ge=0, le=300_000, description="Fischer increment per move in milliseconds.")
     untimed: bool = Field(default=False, description="If true, clocks are disabled.")
@@ -52,7 +60,7 @@ class CreateMatchRequest(BaseModel):
     auto_claim_draw: bool = Field(default=False, description="Automatically draw on 3-fold repetition or 50-move rule.")
     metadata: Optional[dict] = Field(default=None, description="Optional arbitrary match metadata (e.g. tournament_id, model names).")
 
-    @field_validator("white_name", "black_name")
+    @field_validator("white_name", "black_name", "white_passcode", "black_passcode")
     @classmethod
     def strip_name(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
@@ -62,16 +70,17 @@ class CreateMatchRequest(BaseModel):
 
 
 class JoinMatchRequest(BaseModel):
-    player_name: str = Field(..., min_length=1, max_length=64, description="Display name of the joining player or bot.")
-    side: Literal["white", "black", "random"] = Field(default="random", description="Requested side.")
+    player_name: Optional[str] = Field(default=None, max_length=64, description="Display name of the joining player or bot.")
+    side: Literal["white", "black", "random", "auto"] = Field(default="auto", description="Requested side or 'auto' when using a passcode.")
+    passcode: Optional[str] = Field(default=None, max_length=48, description="Optional memorable passcode to unlock a seat.")
 
-    @field_validator("player_name")
+    @field_validator("player_name", "passcode")
     @classmethod
-    def strip_player_name(cls, v: str) -> str:
+    def strip_player_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
         cleaned = v.strip()
-        if not cleaned:
-            raise ValueError("player_name cannot be empty")
-        return cleaned
+        return cleaned if cleaned else None
 
 
 class MoveRequest(BaseModel):
@@ -105,6 +114,8 @@ class ClockSnapshot(BaseModel):
 class PlayerSlot(BaseModel):
     name: Optional[str] = None
     joined: bool = False
+    seat_type: SeatType = "open"
+    has_passcode: bool = False
 
 
 class MatchStateResponse(BaseModel):
@@ -143,6 +154,23 @@ class CreateMatchResponse(BaseModel):
     admin_token: str
     white_token: Optional[str] = None
     black_token: Optional[str] = None
+    white_passcode: Optional[str] = None
+    black_passcode: Optional[str] = None
+
+
+class AdminMatchCredential(BaseModel):
+    match_id: str
+    round: Optional[str] = None
+    status: MatchStatus
+    white_name: Optional[str] = None
+    black_name: Optional[str] = None
+    white_type: SeatType
+    black_type: SeatType
+    white_passcode: Optional[str] = None
+    black_passcode: Optional[str] = None
+    white_token: Optional[str] = None
+    black_token: Optional[str] = None
+    created_at_iso: str
 
 
 class JoinMatchResponse(BaseModel):

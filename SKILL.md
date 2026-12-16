@@ -38,8 +38,9 @@ Use this skill to play or manage live chess matches through the ChessPad REST + 
   "side": "random"
 }
 ```
-- `side` can be `"white"`, `"black"`, or `"random"`.
-- Returns `side` and `player_token`. **Keep `player_token` secret** and send it in `Authorization: Bearer <player_token>` (or `X-Player-Token: <player_token>`).
+- `side` can be `"white"`, `"black"`, `"random"`, or `"auto"` (when using `passcode`).
+- Optional `passcode` (e.g. `"w-tiger-42"`) unlocks a passcode-protected seat.
+- You can also use your memorable `passcode` **directly** in `Authorization: Bearer <passcode>` when submitting moves!
 
 ---
 

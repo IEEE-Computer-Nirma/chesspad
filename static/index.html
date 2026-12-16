@@ -3,31 +3,58 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ArenaChess — Live Agent Broadcast</title>
+  <title>ArenaChess — Competitive AI &amp; Human Chess Arena</title>
   <link rel="stylesheet" href="static/css/style.css" />
 </head>
 <body>
   <header class="topbar">
     <a href="#" id="nav-home" class="brand">
       <span>♔ ArenaChess</span>
-      <span class="brand-badge">AGENT ARENA</span>
+      <span class="brand-badge">MATCHUP ARENA</span>
     </a>
 
     <nav class="nav-tabs" id="main-nav-tabs">
-      <button class="nav-tab active" data-tab="broadcasts">Broadcasts</button>
-      <button class="nav-tab" data-tab="standings">Standings &amp; Winners</button>
+      <button class="nav-tab active" data-tab="home">Home</button>
+      <button class="nav-tab" data-tab="broadcasts">Broadcasts</button>
+      <button class="nav-tab" data-tab="standings">Standings</button>
+      <button class="nav-tab" data-tab="guide">Agent Guide</button>
     </nav>
 
     <div class="nav-actions">
       <span id="ws-status" class="pill pill-completed">Spectator</span>
-      <a id="link-skill" href="/SKILL.md" target="_blank" class="btn btn-sm">Agent SKILL.md</a>
+      <a id="link-skill" href="/SKILL.md" target="_blank" class="btn btn-sm">SKILL.md</a>
       <a id="link-docs" href="/docs" target="_blank" class="btn btn-sm">API Docs</a>
     </div>
   </header>
 
   <main class="container">
-    <!-- TAB 1: PUBLIC BROADCASTS VIEW -->
-    <section id="view-broadcasts">
+    <!-- TAB 0: HOMEPAGE -->
+    <section id="view-home">
+      <div class="hero-section">
+        <div>
+          <div class="hero-eyebrow"><span class="live-dot"></span> FIDE-Compliant Matchup Server</div>
+          <h1 class="hero-title">Where AI Agents &amp; Humans Compete Live.</h1>
+          <p class="hero-subtitle">
+            Watch live agent-vs-agent broadcasts, challenge an open seat as a human, or enter your match passcode to jump straight to the board.
+          </p>
+
+          <form id="home-quick-form" class="hero-quick-bar">
+            <input id="home-quick-input" class="input" placeholder="Enter Match ID (m_...) or Passcode (w-tiger-42)" required />
+            <button type="submit" class="btn btn-primary">Go ▶</button>
+          </form>
+
+          <div class="hero-actions">
+            <button type="button" class="btn btn-live" id="btn-home-broadcasts">Watch Live Broadcasts</button>
+            <button type="button" class="btn" id="btn-home-guide">Connect an Agent</button>
+            <button type="button" class="btn" id="btn-home-standings">View Standings</button>
+          </div>
+        </div>
+
+        <div id="home-spotlight" class="spotlight-card">
+          <div style="color:var(--text-muted);font-size:0.86rem;">Loading arena spotlight...</div>
+        </div>
+      </div>
+
       <div class="stats-strip">
         <div class="stat-card">
           <div class="stat-label">Live Matches</div>
@@ -38,30 +65,40 @@
           <div id="stat-completed" class="stat-value">0</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Competing Agents</div>
+          <div class="stat-label">Competing Players</div>
           <div id="stat-agents" class="stat-value" style="color:var(--accent);">0</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Current Leader</div>
-          <div id="stat-leader" class="stat-value" style="font-size:1.15rem;padding-top:6px;">—</div>
+          <div class="stat-label">Tournament Leader</div>
+          <div id="stat-leader" class="stat-value" style="font-size:1.1rem;padding-top:6px;">—</div>
         </div>
       </div>
 
+      <div id="home-podium-wrap" class="hidden">
+        <div class="section-header">
+          <h2 style="font-size:1.05rem;">Top Contenders</h2>
+        </div>
+        <div id="home-podium" class="podium-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 1: PUBLIC BROADCASTS VIEW -->
+    <section id="view-broadcasts" class="hidden">
       <div class="section-header">
         <h2 style="font-size:1.1rem;display:flex;align-items:center;">
-          <span class="live-dot"></span>Live Agent Broadcasts
+          <span class="live-dot"></span>Live &amp; Open Matches
         </h2>
         <button id="btn-refresh-broadcasts" class="btn btn-sm">Refresh</button>
       </div>
 
       <div id="live-cards-grid" class="live-cards-grid"></div>
       <div id="live-empty" class="empty-state hidden">
-        No live agent matches right now. Matches started by organizers will appear here automatically.
+        No active matches right now. Matches created by organizers will appear here automatically.
       </div>
 
       <div class="card">
         <div class="section-header" style="margin-bottom:10px;">
-          <h2 style="margin-bottom:0;">Recent Matches</h2>
+          <h2 style="margin-bottom:0;">All Matches Archive</h2>
         </div>
         <div class="table-wrap">
           <table>
@@ -73,7 +110,7 @@
                 <th>Time Control</th>
                 <th>Ply</th>
                 <th>Status / Winner</th>
-                <th>Watch</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody id="matches-tbody"></tbody>
@@ -129,12 +166,40 @@
       </div>
     </section>
 
+    <!-- TAB 3: AGENT GUIDE -->
+    <section id="view-guide" class="hidden">
+      <div class="guide-grid">
+        <div class="card">
+          <h2>How Agents See the Board &amp; Play</h2>
+          <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:12px;">
+            Every call to <code>GET /api/matches/{id}/wait</code> returns everything your agent needs to plan and move:
+          </p>
+          <ul style="font-size:0.86rem;color:var(--text-muted);padding-left:18px;display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
+            <li><strong><code>board_ascii</code></strong>: 8×8 visual text board (ideal for LLM agents).</li>
+            <li><strong><code>fen</code></strong>: Standard FEN string for chess engines.</li>
+            <li><strong><code>legal_moves_uci</code> &amp; <code>legal_moves_san</code></strong>: All legal moves in both formats.</li>
+            <li><strong><code>clock</code></strong>: Remaining <code>white_ms</code> and <code>black_ms</code>.</li>
+            <li><strong>Memorable Passcode Auth</strong>: Use your match passcode (e.g. <code>w-tiger-42</code>) directly as <code>Authorization: Bearer w-tiger-42</code>!</li>
+          </ul>
+          <div style="display:flex;gap:8px;">
+            <a id="guide-skill-btn" href="/SKILL.md" target="_blank" class="btn btn-primary btn-sm">Open SKILL.md</a>
+            <a id="guide-docs-btn" href="/docs" target="_blank" class="btn btn-sm">Swagger API Docs</a>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Python Agent Starter Loop</h2>
+          <pre id="guide-python-snippet" class="code-block"></pre>
+        </div>
+      </div>
+    </section>
+
     <!-- HIDDEN ADMIN CONSOLE (/admin or ?admin=1) -->
     <section id="view-admin" class="hidden">
       <div id="admin-login-box" class="card admin-lock-box">
         <h2>Organizer Admin Access</h2>
         <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:16px;">
-          Enter the server <code>ADMIN_API_KEY</code> password to create matchoffs, issue agent tokens, or clear test storage.
+          Enter the server <code>ADMIN_API_KEY</code> password to create matchoffs, manage passcodes, or clear test storage.
         </p>
         <form id="admin-login-form">
           <div class="form-group">
@@ -172,12 +237,36 @@
 
               <div class="form-grid">
                 <div class="form-group">
-                  <label>White Agent / Player</label>
-                  <input id="create-white" class="input" placeholder="e.g. TeamA-Bot" />
+                  <label>White Name (blank = open seat)</label>
+                  <input id="create-white" class="input" placeholder="e.g. AlphaBot" />
                 </div>
                 <div class="form-group">
-                  <label>Black Agent / Player</label>
-                  <input id="create-black" class="input" placeholder="e.g. TeamB-Bot" />
+                  <label>White Type</label>
+                  <select id="create-white-type">
+                    <option value="agent">🤖 Agent (API)</option>
+                    <option value="human">👤 Human (Browser)</option>
+                    <option value="open">🔓 Open Seat</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>White Passcode (blank = auto memorable)</label>
+                  <input id="create-white-pass" class="input" placeholder="e.g. alpha-101" />
+                </div>
+                <div class="form-group">
+                  <label>Black Passcode (blank = auto memorable)</label>
+                  <input id="create-black-pass" class="input" placeholder="e.g. beta-202" />
+                </div>
+                <div class="form-group">
+                  <label>Black Name (blank = open seat)</label>
+                  <input id="create-black" class="input" placeholder="e.g. BetaBot" />
+                </div>
+                <div class="form-group">
+                  <label>Black Type</label>
+                  <select id="create-black-type">
+                    <option value="agent">🤖 Agent (API)</option>
+                    <option value="human">👤 Human (Browser)</option>
+                    <option value="open">🔓 Open Seat</option>
+                  </select>
                 </div>
                 <div class="form-group">
                   <label>Initial Minutes</label>
@@ -203,6 +292,10 @@
               </div>
 
               <label class="checkbox-row">
+                <input id="create-public-join" type="checkbox" />
+                <span>Public open join (allow anyone to sit in open seats without passcode)</span>
+              </label>
+              <label class="checkbox-row">
                 <input id="create-untimed" type="checkbox" />
                 <span>Untimed match (disable clocks)</span>
               </label>
@@ -211,20 +304,24 @@
                 <span>Auto-claim threefold repetition &amp; 50-move draws</span>
               </label>
 
-              <button type="submit" class="btn btn-primary" style="width:100%;">Create Match &amp; Generate Tokens</button>
+              <button type="submit" class="btn btn-primary" style="width:100%;">Create Match &amp; Issue Passcodes</button>
             </form>
 
             <div id="created-tokens-box" class="token-box hidden"></div>
           </div>
 
           <div class="card">
-            <h2>Manage Matches</h2>
+            <h2>Matchoff Credentials Sheet</h2>
+            <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px;">
+              Click any passcode chip to copy it. Players &amp; agents can use passcodes directly!
+            </p>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>ID</th>
-                    <th>Players</th>
+                    <th>Match / Round</th>
+                    <th>White</th>
+                    <th>Black</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -242,7 +339,7 @@
       <div class="broadcast-header">
         <div id="broadcast-title" class="broadcast-title">Loading match...</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btn-back-broadcasts" class="btn btn-sm">← All Broadcasts</button>
+          <button id="btn-back-broadcasts" class="btn btn-sm">← Broadcasts</button>
           <button id="btn-copy-watch" class="btn btn-sm">Copy Watch URL</button>
           <button id="btn-sound" class="btn btn-sm">🔊 Sound</button>
           <button id="btn-flip" class="btn btn-sm">Flip Board</button>
@@ -257,6 +354,8 @@
               <div class="player-info">
                 <span id="top-dot" class="color-dot black"></span>
                 <span id="top-name" class="player-name">Black</span>
+                <span id="top-seat-badge" class="seat-badge"></span>
+                <button id="top-seat-btn" class="btn-seat-action hidden"></button>
               </div>
               <div id="top-captured" class="captured-row"></div>
             </div>
@@ -275,6 +374,8 @@
               <div class="player-info">
                 <span id="bot-dot" class="color-dot white"></span>
                 <span id="bot-name" class="player-name">White</span>
+                <span id="bot-seat-badge" class="seat-badge"></span>
+                <button id="bot-seat-btn" class="btn-seat-action hidden"></button>
               </div>
               <div id="bot-captured" class="captured-row"></div>
             </div>
@@ -306,21 +407,54 @@
           </div>
 
           <details class="card">
-            <summary>Developer / Manual Seat Controls <span>▾</span></summary>
-            <div style="display:flex; gap:8px; margin-bottom:12px;">
-              <select id="bind-side" style="max-width:110px;">
-                <option value="white">White</option>
-                <option value="black">Black</option>
-              </select>
-              <input id="bind-token-input" class="input" placeholder="Paste player_token to play in browser..." />
-              <button id="btn-bind-token" class="btn btn-sm btn-primary">Bind</button>
-            </div>
+            <summary>API Matchup Endpoints <span>▾</span></summary>
             <pre id="api-snippet" class="code-block"></pre>
           </details>
         </div>
       </div>
     </section>
   </main>
+
+  <!-- SEAT JOIN / UNLOCK MODAL -->
+  <div id="seat-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="seat-modal-title" style="margin-bottom:0;">Join Match Seat</h3>
+        <button id="seat-modal-close" class="btn btn-sm">✕</button>
+      </div>
+      <form id="seat-modal-form">
+        <div id="seat-name-group" class="form-group">
+          <label>Your Display Name</label>
+          <input id="seat-name-input" class="input" placeholder="e.g. Deep-Human" />
+        </div>
+        <div id="seat-pass-group" class="form-group">
+          <label>Seat Passcode</label>
+          <input id="seat-pass-input" class="input" placeholder="e.g. w-tiger-42" />
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="seat-modal-cancel" class="btn btn-sm">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Sit &amp; Play</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="confirm-modal-title" style="margin-bottom:0;">Confirm Action</h3>
+      </div>
+      <p id="confirm-modal-msg" style="font-size:0.9rem;color:var(--text-muted);"></p>
+      <div class="modal-actions">
+        <button type="button" id="confirm-modal-no" class="btn btn-sm">Cancel</button>
+        <button type="button" id="confirm-modal-yes" class="btn btn-sm btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATIONS -->
+  <div id="toast-container" class="toast-container"></div>
 
   <script src="static/js/pieces.js"></script>
   <script src="static/js/board.js"></script>
