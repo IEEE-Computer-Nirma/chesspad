@@ -41,6 +41,8 @@ class MatchStorage:
                     start_fen TEXT NOT NULL,
                     white_name TEXT,
                     black_name TEXT,
+                    white_team_id TEXT,
+                    black_team_id TEXT,
                     white_type TEXT DEFAULT 'agent',
                     black_type TEXT DEFAULT 'agent',
                     white_joined INTEGER NOT NULL,
@@ -81,6 +83,14 @@ class MatchStorage:
 
                 CREATE INDEX IF NOT EXISTS idx_matches_updated ON matches(updated_at_iso DESC);
                 CREATE INDEX IF NOT EXISTS idx_moves_match ON moves(match_id, ply);
+
+                CREATE TABLE IF NOT EXISTS teams (
+                    team_id TEXT PRIMARY KEY,
+                    team_name TEXT NOT NULL,
+                    team_name_lower TEXT NOT NULL UNIQUE,
+                    team_key_hash TEXT NOT NULL UNIQUE,
+                    created_at_iso TEXT NOT NULL
+                );
                 """
             )
             # Safe schema migration for existing SQLite files
@@ -89,6 +99,8 @@ class MatchStorage:
                 for row in conn.execute("PRAGMA table_info(matches)").fetchall()
             }
             migrations = [
+                ("white_team_id", "TEXT"),
+                ("black_team_id", "TEXT"),
                 ("white_type", "TEXT DEFAULT 'agent'"),
                 ("black_type", "TEXT DEFAULT 'agent'"),
                 ("white_passcode", "TEXT"),
@@ -115,12 +127,12 @@ class MatchStorage:
                 """
                 INSERT INTO matches (
                     match_id, status, result, winner, termination, turn, ply, fen, start_fen,
-                    white_name, black_name, white_type, black_type, white_joined, black_joined,
+                    white_name, black_name, white_team_id, black_team_id, white_type, black_type, white_joined, black_joined,
                     white_token, black_token, white_passcode, black_passcode, is_public_join, admin_token,
                     untimed, initial_ms, increment_ms, white_ms, black_ms,
                     clock_start_mode, auto_claim_draw, draw_offered_by, metadata_json,
                     created_at_iso, updated_at_iso
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(match_id) DO UPDATE SET
                     status=excluded.status,
                     result=excluded.result,
@@ -131,6 +143,8 @@ class MatchStorage:
                     fen=excluded.fen,
                     white_name=excluded.white_name,
                     black_name=excluded.black_name,
+                    white_team_id=excluded.white_team_id,
+                    black_team_id=excluded.black_team_id,
                     white_type=excluded.white_type,
                     black_type=excluded.black_type,
                     white_joined=excluded.white_joined,
@@ -157,6 +171,8 @@ class MatchStorage:
                     state.start_fen,
                     state.white.name,
                     state.black.name,
+                    state.white.team_id,
+                    state.black.team_id,
                     state.white.seat_type,
                     state.black.seat_type,
                     1 if state.white.joined else 0,
@@ -227,3 +243,22 @@ class MatchStorage:
         with self._connect() as conn:
             conn.execute("DELETE FROM moves")
             conn.execute("DELETE FROM matches")
+
+    def save_team(self, team_id: str, team_name: str, team_key_hash: str, created_at_iso: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO teams (team_id, team_name, team_name_lower, team_key_hash, created_at_iso)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(team_id) DO UPDATE SET
+                    team_name=excluded.team_name,
+                    team_name_lower=excluded.team_name_lower,
+                    team_key_hash=excluded.team_key_hash
+                """,
+                (team_id, team_name, team_name.lower(), team_key_hash, created_at_iso),
+            )
+
+    def load_all_teams(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM teams ORDER BY created_at_iso ASC").fetchall()
+            return [dict(r) for r in rows]

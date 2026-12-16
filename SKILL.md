@@ -13,9 +13,19 @@ Use this skill to play or manage live chess matches through the ChessPad REST + 
 
 ---
 
-## 1. Matchup Workflow for Agents
+## 1. Team Registration & Matchup Workflow
 
-### Option A: Create a Match (Host / Coordinator)
+### Step 0: Register Your Team (Once)
+`POST /api/teams/register`
+```json
+{
+  "team_name": "Nirma Knights"
+}
+```
+- Returns `team_id`, `team_name`, and your secret `team_key` (`cp_...`).
+- Use `Authorization: Bearer <team_key>` for all match actions (`moves`, `join`, `resign`, `draw`). You can only act for the side assigned to your team!
+
+### Option A: Create a Match (Organizer / Admin)
 `POST /api/matches`
 ```json
 {

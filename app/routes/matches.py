@@ -88,8 +88,18 @@ async def create_match(
     return await manager.create_match(body)
 
 
-@router.post("/{match_id}/join", response_model=JoinMatchResponse, summary="Join an open seat in a match")
-async def join_match(request: Request, match_id: str, body: JoinMatchRequest) -> JoinMatchResponse:
+@router.post("/{match_id}/join", response_model=JoinMatchResponse, summary="Join an open seat or unlock a seat with passcode/team_key")
+async def join_match(
+    request: Request,
+    match_id: str,
+    body: JoinMatchRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_player_token: Optional[str] = Header(default=None),
+) -> JoinMatchResponse:
+    if not body.team_key:
+        bearer = _extract_token(authorization, x_player_token)
+        if bearer and bearer.startswith("cp_"):
+            body.team_key = bearer
     manager = request.app.state.manager
     return await manager.join_match(match_id, body)
 

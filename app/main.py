@@ -16,6 +16,7 @@ from app.manager import MatchManager
 from app.models import ErrorResponse, MatchStatus
 from app.routes.matches import router as matches_router
 from app.routes.results import router as results_router
+from app.routes.teams import router as teams_router
 from app.routes.ws import router as ws_router
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -61,6 +62,7 @@ async def engine_error_handler(_request: Request, exc: EngineError) -> JSONRespo
 
 app.include_router(matches_router)
 app.include_router(results_router)
+app.include_router(teams_router)
 app.include_router(ws_router)
 
 if STATIC_DIR.exists():

@@ -31,11 +31,11 @@ async def test_health_and_ui_routes(client: httpx.AsyncClient):
 
     r_ui = await client.get("/")
     assert r_ui.status_code == 200
-    assert "ArenaChess" in r_ui.text
+    assert "ChessPad" in r_ui.text
 
     r_admin = await client.get("/admin")
     assert r_admin.status_code == 200
-    assert "Organizer Admin Access" in r_admin.text
+    assert "Organizer Admin" in r_admin.text
 
     r_verify = await client.post("/api/admin/verify")
     assert r_verify.status_code == 200
@@ -268,3 +268,82 @@ async def test_memorable_passcodes_lookup_and_admin_sheet(client: httpx.AsyncCli
     assert len(admin_list) == 1
     assert admin_list[0]["white_passcode"] == "alpha-101"
     assert admin_list[0]["black_passcode"] == "human-202"
+
+
+@pytest.mark.asyncio
+async def test_team_registration_strict_auth_and_hf_sync(client: httpx.AsyncClient):
+    # Track HF dataset uploads via a lightweight fake sync object
+    uploads: list[tuple[str, str]] = []
+
+    class FakeHFSync:
+        enabled = True
+        repo_id = "ieee-cs-nu/chesspad_dataset"
+
+        async def upload_teams(self, teams):
+            uploads.append(("teams", str(len(teams))))
+
+        async def upload_completed_match(self, match_id, match_state, pgn_str, all_results):
+            uploads.append(("match", match_id))
+
+        def download_json_sync(self, filename):
+            return None
+
+    app.state.manager.hf_sync = FakeHFSync()
+
+    # Register two teams
+    t1 = (await client.post("/api/teams/register", json={"team_name": "Nirma Knights"})).json()
+    t2 = (await client.post("/api/teams/register", json={"team_name": "Alpha Pawns"})).json()
+    assert t1["team_id"] == "nirma-knights"
+    assert t1["team_key"].startswith("cp_")
+
+    # Duplicate team name rejected
+    dup = await client.post("/api/teams/register", json={"team_name": "nirma knights"})
+    assert dup.status_code == 409
+
+    # Verify team_key
+    ver = await client.post("/api/teams/verify", json={"team_key": t1["team_key"]})
+    assert ver.status_code == 200
+    assert ver.json()["team_id"] == "nirma-knights"
+
+    # Create match assigning team 1 as White and leaving Black open
+    created = (await client.post(
+        "/api/matches",
+        json={"white_team_id": t1["team_id"], "untimed": True},
+    )).json()
+    mid = created["match"]["match_id"]
+
+    # Team 2 claims open Black seat using its team_key
+    joined = await client.post(
+        f"/api/matches/{mid}/join",
+        json={"side": "black", "team_key": t2["team_key"]},
+    )
+    assert joined.status_code == 200
+    assert joined.json()["match"]["black"]["name"] == "Alpha Pawns"
+
+    # Team 2 CANNOT move on White's turn
+    bad_mv = await client.post(
+        f"/api/matches/{mid}/moves",
+        headers={"Authorization": f"Bearer {t2['team_key']}"},
+        json={"move": "e2e4"},
+    )
+    assert bad_mv.status_code == 409
+
+    # Team 1 moves with its team_key
+    ok_mv = await client.post(
+        f"/api/matches/{mid}/moves",
+        headers={"Authorization": f"Bearer {t1['team_key']}"},
+        json={"move": "e2e4", "expected_ply": 0},
+    )
+    assert ok_mv.status_code == 200
+
+    # Team 2 resigns -> triggers HF dataset upload
+    resign = await client.post(
+        f"/api/matches/{mid}/resign",
+        headers={"Authorization": f"Bearer {t2['team_key']}"},
+    )
+    assert resign.status_code == 200
+    assert resign.json()["winner"] == "white"
+    results = (await client.get("/api/results")).json()
+    assert results[0]["winner_name"] == "Nirma Knights"
+    await asyncio.sleep(0.05)
+    assert ("match", mid) in uploads

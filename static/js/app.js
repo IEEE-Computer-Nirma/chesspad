@@ -1,17 +1,14 @@
-// ArenaChess UI Controller: Homepage, Broadcasts, Standings, Agent Guide, Live Match & /admin
+// ChessPad UI Controller — Clean Lichess-style layout with Team Accounts & HF Sync
 (function () {
-  const viewHome = document.getElementById('view-home');
-  const viewBroadcasts = document.getElementById('view-broadcasts');
+  const viewLive = document.getElementById('view-live');
   const viewStandings = document.getElementById('view-standings');
-  const viewGuide = document.getElementById('view-guide');
+  const viewTeams = document.getElementById('view-teams');
+  const viewApi = document.getElementById('view-api');
   const viewAdmin = document.getElementById('view-admin');
   const viewMatch = document.getElementById('view-match');
   const navTabs = document.getElementById('main-nav-tabs');
   const wsStatusEl = document.getElementById('ws-status');
 
-  // External links
-  document.getElementById('link-skill').href = `${ApiClient.baseUrl}/SKILL.md`;
-  document.getElementById('link-docs').href = `${ApiClient.baseUrl}/docs`;
   document.getElementById('guide-skill-btn').href = `${ApiClient.baseUrl}/SKILL.md`;
   document.getElementById('guide-docs-btn').href = `${ApiClient.baseUrl}/docs`;
   document.getElementById('btn-csv-export').href = `${ApiClient.baseUrl}/api/results/export`;
@@ -21,10 +18,10 @@
 
 BASE = "${ApiClient.baseUrl}"
 MATCH_ID = "m_xxxxxxxx"
-PASSCODE = "w-tiger-42"  # Use memorable passcode directly as Bearer token!
+TEAM_KEY = "cp_your_team_key"
 
 ply = -1
-headers = {"Authorization": f"Bearer {PASSCODE}"}
+headers = {"Authorization": f"Bearer {TEAM_KEY}"}
 with httpx.Client(timeout=35.0) as client:
     while True:
         state = client.get(
@@ -35,9 +32,7 @@ with httpx.Client(timeout=35.0) as client:
             print("Finished:", state["result"], state["termination"])
             break
         ply = state["ply"]
-        if state["turn"] != "white":
-            continue
-        # Your agent reads state["board_ascii"], state["fen"], state["legal_moves_uci"]
+        # Play only on your assigned side
         move = state["legal_moves_uci"][0]
         res = client.post(
             f"{BASE}/api/matches/{MATCH_ID}/moves",
@@ -58,7 +53,6 @@ with httpx.Client(timeout=35.0) as client:
   let audioCtx = null;
   let pendingSeatJoin = null;
 
-  // Toast notifications
   function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
     const el = document.createElement('div');
@@ -71,12 +65,11 @@ with httpx.Client(timeout=35.0) as client:
     }, 3200);
   }
 
-  function copyText(text, label = 'Copied to clipboard') {
+  function copyText(text, label = 'Copied') {
     navigator.clipboard.writeText(text);
     showToast(label, 'success');
   }
 
-  // In-app confirmation modal
   function showConfirm(title, message) {
     return new Promise((resolve) => {
       const modal = document.getElementById('confirm-modal');
@@ -96,12 +89,59 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function getAdminKey() {
-    return sessionStorage.getItem('arenachess_admin_key') || '';
+    return sessionStorage.getItem('chesspad_admin_key') || '';
   }
 
   function setAdminKey(key) {
-    if (key) sessionStorage.setItem('arenachess_admin_key', key);
-    else sessionStorage.removeItem('arenachess_admin_key');
+    if (key) sessionStorage.setItem('chesspad_admin_key', key);
+    else sessionStorage.removeItem('chesspad_admin_key');
+  }
+
+  function getSavedTeam() {
+    try {
+      return JSON.parse(localStorage.getItem('chesspad_team') || 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  function setSavedTeam(teamObj) {
+    if (teamObj) localStorage.setItem('chesspad_team', JSON.stringify(teamObj));
+    else localStorage.removeItem('chesspad_team');
+    renderTeamHeader();
+  }
+
+  function renderTeamHeader() {
+    const team = getSavedTeam();
+    const lbl = document.getElementById('header-team-label');
+    const btnIn = document.getElementById('btn-header-signin');
+    const btnOut = document.getElementById('btn-header-signout');
+    const homeBox = document.getElementById('home-team-box');
+
+    if (team) {
+      lbl.textContent = `${team.team_name} (${team.team_id})`;
+      btnIn.classList.add('hidden');
+      btnOut.classList.remove('hidden');
+      homeBox.innerHTML = `
+        <div style="color:var(--text-strong);font-weight:600;margin-bottom:4px;">${team.team_name}</div>
+        <div class="mono" style="font-size:0.8rem;margin-bottom:10px;">ID: ${team.team_id}</div>
+        <div style="display:flex;gap:6px;">
+          <button id="btn-home-copy-key" class="btn btn-sm">Copy Team Key</button>
+          <button id="btn-home-teams-tab" class="btn btn-sm">Teams</button>
+        </div>
+      `;
+      document.getElementById('btn-home-copy-key').onclick = () => copyText(team.team_key, 'Team Key copied');
+      document.getElementById('btn-home-teams-tab').onclick = () => showTab('teams');
+    } else {
+      lbl.textContent = '';
+      btnIn.classList.remove('hidden');
+      btnOut.classList.add('hidden');
+      homeBox.innerHTML = `
+        <p style="margin-bottom:10px;">Not signed in. Register a team to get a <code>team_id</code> and <code>team_key</code> for your agent or browser play.</p>
+        <button id="btn-home-reg-team" class="btn btn-sm btn-primary">Register / Sign In</button>
+      `;
+      document.getElementById('btn-home-reg-team').onclick = () => showTab('teams');
+    }
   }
 
   function playMoveSound(isCheck = false) {
@@ -120,7 +160,7 @@ with httpx.Client(timeout=35.0) as client:
       osc.start();
       osc.stop(audioCtx.currentTime + 0.075);
     } catch {
-      // ignore autoplay restrictions
+      // ignore audio restriction
     }
   }
 
@@ -158,33 +198,37 @@ with httpx.Client(timeout=35.0) as client:
   });
 
   function saveMatchTokens(matchId, tokens) {
-    const key = `arenachess_tokens_${matchId}`;
+    const key = `chesspad_tokens_${matchId}`;
     const existing = JSON.parse(localStorage.getItem(key) || '{}');
     localStorage.setItem(key, JSON.stringify({ ...existing, ...tokens }));
   }
 
   function loadMatchTokens(matchId) {
     try {
-      return JSON.parse(localStorage.getItem(`arenachess_tokens_${matchId}`) || '{}');
+      return JSON.parse(localStorage.getItem(`chesspad_tokens_${matchId}`) || '{}');
     } catch {
       return {};
     }
   }
 
-  function getActiveTurnToken(state) {
+  function getTokenForSide(state, side) {
     const tokens = loadMatchTokens(state.match_id);
-    return state.turn === 'white' ? tokens.white_token : tokens.black_token;
+    if (side === 'white' && tokens.white_token) return tokens.white_token;
+    if (side === 'black' && tokens.black_token) return tokens.black_token;
+    const team = getSavedTeam();
+    if (team) {
+      if (side === 'white' && state.white.team_id === team.team_id) return team.team_key;
+      if (side === 'black' && state.black.team_id === team.team_id) return team.team_key;
+    }
+    return null;
+  }
+
+  function getActiveTurnToken(state) {
+    return getTokenForSide(state, state.turn);
   }
 
   function getAnyPlayerToken(state) {
-    const tokens = loadMatchTokens(state.match_id);
-    return tokens.white_token || tokens.black_token || null;
-  }
-
-  function seatTypeLabel(seatType) {
-    if (seatType === 'agent') return '🤖 Agent';
-    if (seatType === 'human') return '👤 Human';
-    return '🔓 Open';
+    return getTokenForSide(state, 'white') || getTokenForSide(state, 'black');
   }
 
   function cleanupMatchConnection() {
@@ -204,10 +248,10 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function hideAllViews() {
-    viewHome.classList.add('hidden');
-    viewBroadcasts.classList.add('hidden');
+    viewLive.classList.add('hidden');
     viewStandings.classList.add('hidden');
-    viewGuide.classList.add('hidden');
+    viewTeams.classList.add('hidden');
+    viewApi.classList.add('hidden');
     viewAdmin.classList.add('hidden');
     viewMatch.classList.add('hidden');
   }
@@ -228,18 +272,17 @@ with httpx.Client(timeout=35.0) as client:
     navTabs.classList.remove('hidden');
     updateTabButtons(tab);
 
-    if (tab === 'home') viewHome.classList.remove('hidden');
-    else if (tab === 'broadcasts') viewBroadcasts.classList.remove('hidden');
+    if (tab === 'live') viewLive.classList.remove('hidden');
     else if (tab === 'standings') viewStandings.classList.remove('hidden');
-    else if (tab === 'guide') viewGuide.classList.remove('hidden');
+    else if (tab === 'teams') viewTeams.classList.remove('hidden');
+    else if (tab === 'api') viewApi.classList.remove('hidden');
 
     if (window.location.search || window.location.pathname.startsWith('/match') || window.location.pathname === '/admin') {
       const base = window.location.hostname.endsWith('github.io') ? window.location.pathname : '/';
       window.history.pushState({}, '', base);
     }
 
-    wsStatusEl.className = 'pill pill-completed';
-    wsStatusEl.textContent = 'Spectator';
+    wsStatusEl.classList.add('hidden');
     refreshData();
   }
 
@@ -252,8 +295,7 @@ with httpx.Client(timeout=35.0) as client:
     navTabs.classList.remove('hidden');
     updateTabButtons('');
     viewAdmin.classList.remove('hidden');
-    wsStatusEl.className = 'pill pill-waiting';
-    wsStatusEl.textContent = 'Admin';
+    wsStatusEl.classList.add('hidden');
     checkAdminAuth();
   }
 
@@ -300,181 +342,153 @@ with httpx.Client(timeout=35.0) as client:
 
   async function refreshData() {
     try {
-      const [matches, standings, results] = await Promise.all([
+      const [matches, standings, results, teams] = await Promise.all([
         ApiClient.listMatches(),
         ApiClient.getStandings(),
         ApiClient.getResults(),
+        ApiClient.listTeams(),
       ]);
 
       const liveMatches = matches.filter((m) => m.status === 'active' || m.status === 'waiting');
       const completedMatches = matches.filter((m) => m.status === 'completed');
 
-      // Home stats
-      document.getElementById('stat-live').textContent = liveMatches.length;
-      document.getElementById('stat-completed').textContent = completedMatches.length;
-      document.getElementById('stat-agents').textContent = standings.length;
-      document.getElementById('stat-leader').textContent = standings.length ? `${standings[0].player_name} (${standings[0].points} pts)` : '—';
-
-      // Home Spotlight
-      const spotEl = document.getElementById('home-spotlight');
-      if (liveMatches.length) {
-        const m = liveMatches[0];
-        const roundTag = m.metadata && m.metadata.round ? `<span class="pill pill-round">${m.metadata.round}</span>` : `<code>${m.match_id}</code>`;
-        spotEl.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-            ${roundTag}
-            <span class="pill pill-active"><span class="live-dot"></span>${m.status === 'active' ? `LIVE • Ply ${m.ply}` : 'OPEN SEAT'}</span>
-          </div>
-          <div style="font-size:1.1rem;font-weight:700;margin-bottom:10px;">
-            ⬜ ${m.white.name || 'Open White'} <span style="color:var(--text-muted);font-weight:400;">vs</span> ⬛ ${m.black.name || 'Open Black'}
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:0.84rem;color:var(--text-muted);">Turn: <strong style="color:var(--text)">${m.turn.toUpperCase()}</strong></span>
-            <button id="btn-spot-watch" class="btn btn-sm btn-primary">Watch Match ▶</button>
-          </div>
-        `;
-        document.getElementById('btn-spot-watch').onclick = () => navigateToMatch(m.match_id);
-      } else {
-        spotEl.innerHTML = `
-          <div style="font-weight:700;font-size:1rem;margin-bottom:6px;">Arena Ready for Matchoffs</div>
-          <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:14px;">
-            No live match is running right now. Enter a Match ID or Passcode on the left, or read the Agent Guide to connect your bot.
-          </p>
-          <button id="btn-spot-guide" class="btn btn-sm btn-primary">Open Agent Guide</button>
-        `;
-        document.getElementById('btn-spot-guide').onclick = () => showTab('guide');
-      }
-
-      // Home Podium
-      const podiumWrap = document.getElementById('home-podium-wrap');
-      const podiumEl = document.getElementById('home-podium');
-      if (standings.length) {
-        podiumWrap.classList.remove('hidden');
-        podiumEl.innerHTML = '';
-        const medals = ['🥇', '🥈', '🥉'];
-        standings.slice(0, 3).forEach((s, idx) => {
-          const card = document.createElement('div');
-          card.className = 'podium-card';
-          card.innerHTML = `
-            <div style="display:flex;align-items:center;">
-              <span class="podium-rank">${medals[idx]}</span>
-              <div>
-                <div style="font-weight:700;">${s.player_name}</div>
-                <div style="font-size:0.78rem;color:var(--text-muted);">${s.wins}W - ${s.draws}D - ${s.losses}L</div>
-              </div>
-            </div>
-            <div style="font-weight:800;color:var(--green);font-size:1.1rem;">${s.points} pts</div>
-          `;
-          podiumEl.appendChild(card);
-        });
-      } else {
-        podiumWrap.classList.add('hidden');
-      }
-
-      // Live Cards
-      const liveGrid = document.getElementById('live-cards-grid');
-      const liveEmpty = document.getElementById('live-empty');
-      liveGrid.innerHTML = '';
+      // Active & Open Matches Table
+      const liveBody = document.getElementById('live-matches-tbody');
+      liveBody.innerHTML = '';
       if (!liveMatches.length) {
-        liveEmpty.classList.remove('hidden');
+        liveBody.innerHTML = '<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">No active matches right now.</td></tr>';
       } else {
-        liveEmpty.classList.add('hidden');
         for (const m of liveMatches) {
-          const card = document.createElement('div');
-          card.className = 'live-match-card';
-          const roundLabel = m.metadata && m.metadata.round ? `<span class="pill pill-round">${m.metadata.round}</span>` : `<code>${m.match_id}</code>`;
-          const statusPill = m.status === 'active'
-            ? `<span class="pill pill-active"><span class="live-dot"></span>LIVE • Ply ${m.ply}</span>`
-            : `<span class="pill pill-waiting">WAITING</span>`;
-          card.innerHTML = `
-            <div class="live-card-top">${roundLabel}${statusPill}</div>
-            <div class="live-card-players">
-              <div class="live-card-row">
-                <span>⬜ ${m.white.name || 'Open White'} <small class="seat-badge">${seatTypeLabel(m.white.seat_type)}</small></span>
-                <span class="live-card-clock">${formatClockMs(m.white_ms, m.untimed)}</span>
-              </div>
-              <div class="live-card-row">
-                <span>⬛ ${m.black.name || 'Open Black'} <small class="seat-badge">${seatTypeLabel(m.black.seat_type)}</small></span>
-                <span class="live-card-clock">${formatClockMs(m.black_ms, m.untimed)}</span>
-              </div>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.78rem;color:var(--text-muted);">
-              <span>Turn: <strong style="color:var(--text)">${m.turn.toUpperCase()}</strong></span>
-              <span class="btn btn-sm btn-live">Open Arena ▶</span>
-            </div>
-          `;
-          card.onclick = () => navigateToMatch(m.match_id);
-          liveGrid.appendChild(card);
-        }
-      }
-
-      // Archive Matches table
-      const tbody = document.getElementById('matches-tbody');
-      tbody.innerHTML = '';
-      if (!matches.length) {
-        tbody.innerHTML = '<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">No matches recorded yet.</td></tr>';
-      } else {
-        for (const m of matches) {
           const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
           const tc = m.untimed ? 'Untimed' : `${Math.round(m.initial_ms / 60000)}+${Math.round(m.increment_ms / 1000)}`;
           const roundTag = m.metadata && m.metadata.round ? m.metadata.round : '-';
-          const statusLabel = m.status === 'completed' ? `${m.result} (${m.winner_name || ''})` : m.status;
+          const tagCls = m.status === 'active' ? 'tag-live' : 'tag-wait';
           tr.innerHTML = `
-            <td><code>${m.match_id}</code></td>
+            <td class="mono">${m.match_id}</td>
             <td>${roundTag}</td>
-            <td>${m.white.name || 'Open'} vs ${m.black.name || 'Open'}</td>
+            <td>${m.white.name || '<em>Open</em>'}</td>
+            <td>${m.black.name || '<em>Open</em>'}</td>
             <td>${tc}</td>
             <td>${m.ply}</td>
-            <td><span class="pill pill-${m.status}">${statusLabel}</span></td>
-            <td><button class="btn btn-sm btn-primary">Watch</button></td>
+            <td><span class="tag ${tagCls}">${m.status}</span></td>
           `;
-          tr.querySelector('button').onclick = () => navigateToMatch(m.match_id);
-          tbody.appendChild(tr);
+          tr.onclick = () => navigateToMatch(m.match_id);
+          liveBody.appendChild(tr);
         }
       }
 
-      // Standings table
+      // Recent Results Table (Home)
+      const recBody = document.getElementById('recent-matches-tbody');
+      recBody.innerHTML = '';
+      if (!completedMatches.length) {
+        recBody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
+      } else {
+        for (const m of completedMatches.slice(0, 10)) {
+          const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
+          const roundTag = m.metadata && m.metadata.round ? m.metadata.round : '-';
+          tr.innerHTML = `
+            <td class="mono">${m.match_id}</td>
+            <td>${roundTag}</td>
+            <td>${m.white.name || 'White'}</td>
+            <td>${m.black.name || 'Black'}</td>
+            <td>${m.result}</td>
+            <td style="color:var(--text-strong);font-weight:600;">${m.winner_name || '-'}</td>
+          `;
+          tr.onclick = () => navigateToMatch(m.match_id);
+          recBody.appendChild(tr);
+        }
+      }
+
+      // Home Top Standings
+      const homeSt = document.getElementById('home-standings-tbody');
+      homeSt.innerHTML = '';
+      if (!standings.length) {
+        homeSt.innerHTML = '<tr><td colspan="4" style="color:var(--text-muted);text-align:center;">No standings yet.</td></tr>';
+      } else {
+        standings.slice(0, 5).forEach((s, idx) => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>${idx + 1}</td>
+            <td><strong>${s.player_name}</strong></td>
+            <td>${s.wins}-${s.draws}-${s.losses}</td>
+            <td><strong>${s.points}</strong></td>
+          `;
+          homeSt.appendChild(tr);
+        });
+      }
+
+      // Full Standings
       const stBody = document.getElementById('standings-tbody');
       stBody.innerHTML = '';
       if (!standings.length) {
-        stBody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
+        stBody.innerHTML = '<tr><td colspan="8" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
       } else {
         standings.forEach((s, idx) => {
-          const medal = idx === 0 ? '🥇 ' : idx === 1 ? '🥈 ' : idx === 2 ? '🥉 ' : '';
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td>${medal}${idx + 1}</td>
+            <td>${idx + 1}</td>
             <td><strong>${s.player_name}</strong></td>
             <td>${s.played}</td>
-            <td>${s.wins} - ${s.draws} - ${s.losses}</td>
+            <td>${s.wins}</td>
+            <td>${s.draws}</td>
+            <td>${s.losses}</td>
             <td>${s.win_rate}%</td>
-            <td><strong style="color:var(--green);">${s.points}</strong></td>
+            <td><strong>${s.points}</strong></td>
           `;
           stBody.appendChild(tr);
         });
       }
 
-      // Results log
+      // Results Log
       const resBody = document.getElementById('results-tbody');
       resBody.innerHTML = '';
       if (!results.length) {
-        resBody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">No matchoff winners logged yet.</td></tr>';
+        resBody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">No results logged yet.</td></tr>';
       } else {
         for (const r of results) {
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td><a href="${ApiClient.baseUrl}/api/matches/${r.match_id}/pgn" target="_blank" style="color:#93c5fd;"><code>${r.match_id}</code></a></td>
+            <td class="mono"><a href="${ApiClient.baseUrl}/api/matches/${r.match_id}/pgn" target="_blank">${r.match_id}</a></td>
             <td>${r.round || '-'}</td>
             <td>${r.white_name} vs ${r.black_name}</td>
-            <td><strong style="color:var(--green);">${r.winner_name || r.result}</strong></td>
+            <td><strong>${r.winner_name || r.result}</strong></td>
             <td>${r.result} (${r.termination || ''})</td>
           `;
           resBody.appendChild(tr);
         }
       }
 
-      // Admin Credentials Sheet (only if admin panel visible)
+      // Registered Teams Table
+      const teamsBody = document.getElementById('teams-tbody');
+      teamsBody.innerHTML = '';
+      if (!teams.length) {
+        teamsBody.innerHTML = '<tr><td colspan="2" style="color:var(--text-muted);text-align:center;">No teams registered yet.</td></tr>';
+      } else {
+        for (const t of teams) {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><strong>${t.team_name}</strong></td>
+            <td class="mono">${t.team_id}</td>
+          `;
+          teamsBody.appendChild(tr);
+        }
+      }
+
+      // Admin Dropdowns & Credentials Sheet
       if (!document.getElementById('admin-panel').classList.contains('hidden')) {
+        const wSel = document.getElementById('create-white-team');
+        const bSel = document.getElementById('create-black-team');
+        const prevW = wSel.value;
+        const prevB = bSel.value;
+        const optsHtml = `<option value="">-- Open / Custom --</option>` +
+          teams.map((t) => `<option value="${t.team_id}">${t.team_name} (${t.team_id})</option>`).join('');
+        wSel.innerHTML = optsHtml;
+        bSel.innerHTML = optsHtml;
+        if (prevW) wSel.value = prevW;
+        if (prevB) bSel.value = prevB;
+
         const creds = await ApiClient.listAdminMatches(getAdminKey());
         const admBody = document.getElementById('admin-matches-tbody');
         admBody.innerHTML = '';
@@ -483,24 +497,24 @@ with httpx.Client(timeout=35.0) as client:
         } else {
           for (const c of creds) {
             const tr = document.createElement('tr');
-            const wPass = c.white_passcode ? `<span class="passcode-chip" data-copy="${c.white_passcode}" title="Click to copy">${c.white_passcode}</span>` : '<small>Open</small>';
-            const bPass = c.black_passcode ? `<span class="passcode-chip" data-copy="${c.black_passcode}" title="Click to copy">${c.black_passcode}</span>` : '<small>Open</small>';
+            const wPass = c.white_passcode ? `<span class="code-chip" data-copy="${c.white_passcode}">${c.white_passcode}</span>` : '<small>Open</small>';
+            const bPass = c.black_passcode ? `<span class="code-chip" data-copy="${c.black_passcode}">${c.black_passcode}</span>` : '<small>Open</small>';
             tr.innerHTML = `
-              <td><code>${c.match_id}</code><br/><small style="color:var(--text-muted)">${c.round || ''}</small></td>
+              <td><span class="mono">${c.match_id}</span><br/><small style="color:var(--text-muted)">${c.round || ''}</small></td>
               <td>${c.white_name || 'Open'}<br/>${wPass}</td>
               <td>${c.black_name || 'Open'}<br/>${bPass}</td>
-              <td><span class="pill pill-${c.status}">${c.status}</span></td>
+              <td><span class="tag">${c.status}</span></td>
               <td style="display:flex;gap:6px;">
                 <button class="btn btn-sm btn-primary btn-watch">Watch</button>
                 <button class="btn btn-sm btn-danger btn-del">Del</button>
               </td>
             `;
-            tr.querySelectorAll('.passcode-chip').forEach((chip) => {
-              chip.onclick = () => copyText(chip.dataset.copy, `Copied passcode: ${chip.dataset.copy}`);
+            tr.querySelectorAll('.code-chip').forEach((chip) => {
+              chip.onclick = () => copyText(chip.dataset.copy, `Copied ${chip.dataset.copy}`);
             });
             tr.querySelector('.btn-watch').onclick = () => navigateToMatch(c.match_id);
             tr.querySelector('.btn-del').onclick = async () => {
-              const ok = await showConfirm('Delete Match', `Delete match ${c.match_id} from storage and logs?`);
+              const ok = await showConfirm('Delete Match', `Delete match ${c.match_id}?`);
               if (!ok) return;
               try {
                 await ApiClient.deleteMatch(c.match_id, getAdminKey());
@@ -533,12 +547,13 @@ with httpx.Client(timeout=35.0) as client:
         }
       },
       (status) => {
+        wsStatusEl.classList.remove('hidden');
         if (status === 'connected') {
-          wsStatusEl.className = 'pill pill-active';
-          wsStatusEl.innerHTML = '<span class="live-dot"></span>Live';
+          wsStatusEl.className = 'tag tag-live';
+          wsStatusEl.textContent = 'Live';
         } else {
-          wsStatusEl.className = 'pill pill-waiting';
-          wsStatusEl.textContent = 'Reconnecting...';
+          wsStatusEl.className = 'tag tag-wait';
+          wsStatusEl.textContent = 'Reconnecting';
           if (currentMatchId === matchId && !reconnectTimer) {
             reconnectTimer = setTimeout(() => {
               reconnectTimer = null;
@@ -554,13 +569,17 @@ with httpx.Client(timeout=35.0) as client:
     cleanupMatchConnection();
     try {
       const state = await ApiClient.getMatch(matchId);
+      const savedTeam = getSavedTeam();
       const tokens = loadMatchTokens(matchId);
-      flipped = Boolean(tokens.black_token && !tokens.white_token);
+      flipped = Boolean(
+        (tokens.black_token && !tokens.white_token) ||
+        (savedTeam && state.black.team_id === savedTeam.team_id && state.white.team_id !== savedTeam.team_id)
+      );
       boardUI.setFlipped(flipped);
       applyMatchState(state, false);
     } catch (err) {
       showToast(`Could not load match: ${err.message}`, 'error');
-      showTab('broadcasts');
+      showTab('live');
       return;
     }
 
@@ -574,7 +593,7 @@ with httpx.Client(timeout=35.0) as client:
           applyMatchState(latest, isNewMove);
         }
       } catch {
-        // ignore transient poll error
+        // ignore transient error
       }
     }, 4000);
   }
@@ -596,27 +615,43 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function openSeatModal(side, slot) {
+    const team = getSavedTeam();
+    if (!slot.joined && team && !slot.has_passcode) {
+      // Signed-in team can join open seat in 1 click!
+      ApiClient.joinMatch(currentState.match_id, {
+        side,
+        team_key: team.team_key,
+      }).then((res) => {
+        const tokUpdate = res.side === 'white' ? { white_token: res.player_token } : { black_token: res.player_token };
+        saveMatchTokens(currentState.match_id, tokUpdate);
+        showToast(`Joined ${res.side} as ${team.team_name}`, 'success');
+        applyMatchState(res.match, false);
+      }).catch((err) => showToast(err.message, 'error'));
+      return;
+    }
+
     pendingSeatJoin = { side, slot };
     const modal = document.getElementById('seat-modal');
     document.getElementById('seat-modal-title').textContent = slot.joined
       ? `Unlock ${side.toUpperCase()} Seat`
-      : `Sit & Play as ${side.toUpperCase()}`;
-    document.getElementById('seat-name-group').classList.toggle('hidden', slot.joined);
-    document.getElementById('seat-pass-group').classList.toggle('hidden', !slot.has_passcode);
+      : `Sit as ${side.toUpperCase()}`;
+    document.getElementById('seat-team-notice').textContent = team
+      ? `Signed in as ${team.team_name}.`
+      : 'Tip: Sign in with a Team Key on the Teams tab to play under your team account.';
+    document.getElementById('seat-name-group').classList.toggle('hidden', slot.joined || Boolean(team));
+    document.getElementById('seat-pass-group').classList.toggle('hidden', !slot.has_passcode && Boolean(team));
     document.getElementById('seat-name-input').value = '';
     document.getElementById('seat-pass-input').value = '';
     modal.classList.remove('hidden');
   }
 
-  function updateSeatBarControls(side, slot, badgeEl, btnEl, state) {
-    badgeEl.textContent = seatTypeLabel(slot.seat_type);
-    const tokens = loadMatchTokens(state.match_id);
-    const alreadyHolding = Boolean(side === 'white' ? tokens.white_token : tokens.black_token);
+  function updateSeatBarControls(side, slot, btnEl, state) {
+    const alreadyHolding = Boolean(getTokenForSide(state, side));
     const canOfferJoin = !alreadyHolding && state.status !== 'completed' && state.status !== 'aborted' && (!slot.joined || slot.has_passcode);
 
     if (canOfferJoin) {
       btnEl.classList.remove('hidden');
-      btnEl.textContent = slot.joined ? 'Unlock Seat' : 'Sit & Play';
+      btnEl.textContent = slot.joined ? 'Unlock' : 'Sit & Play';
       btnEl.onclick = () => openSeatModal(side, slot);
     } else {
       btnEl.classList.add('hidden');
@@ -657,13 +692,13 @@ with httpx.Client(timeout=35.0) as client:
     boardUI.renderFen(displayFen, displayLastMove, isMyTurn, displayInCheck, displayTurn);
 
     const roundBadge = state.metadata && state.metadata.round
-      ? `<span class="pill pill-round">${state.metadata.round}</span>`
+      ? `<span class="tag">${state.metadata.round}</span>`
       : '';
     const tcBadge = state.clock.untimed
-      ? `<span class="pill pill-completed">Untimed</span>`
-      : `<span class="pill pill-completed">${Math.round(state.clock.initial_ms / 60000)}+${Math.round(state.clock.increment_ms / 1000)}</span>`;
+      ? `<span class="tag">Untimed</span>`
+      : `<span class="tag">${Math.round(state.clock.initial_ms / 60000)}+${Math.round(state.clock.increment_ms / 1000)}</span>`;
     document.getElementById('broadcast-title').innerHTML =
-      `<span>Match <code>${state.match_id}</code></span>${roundBadge}${tcBadge}<span>${state.white.name || 'Open'} vs ${state.black.name || 'Open'}</span>`;
+      `<span class="mono">${state.match_id}</span>${roundBadge}${tcBadge}<span>${state.white.name || 'Open'} vs ${state.black.name || 'Open'}</span>`;
 
     const topSide = flipped ? 'white' : 'black';
     const botSide = flipped ? 'black' : 'white';
@@ -675,8 +710,8 @@ with httpx.Client(timeout=35.0) as client:
     document.getElementById('top-name').textContent = topSlot.name || `Open (${topSide})`;
     document.getElementById('bot-name').textContent = botSlot.name || `Open (${botSide})`;
 
-    updateSeatBarControls(topSide, topSlot, document.getElementById('top-seat-badge'), document.getElementById('top-seat-btn'), state);
-    updateSeatBarControls(botSide, botSlot, document.getElementById('bot-seat-badge'), document.getElementById('bot-seat-btn'), state);
+    updateSeatBarControls(topSide, topSlot, document.getElementById('top-seat-btn'), state);
+    updateSeatBarControls(botSide, botSlot, document.getElementById('bot-seat-btn'), state);
 
     document.getElementById('top-bar').className = 'player-bar' + (state.status === 'active' && state.turn === topSide ? ' active-turn' : '');
     document.getElementById('bot-bar').className = 'player-bar' + (state.status === 'active' && state.turn === botSide ? ' active-turn' : '');
@@ -696,17 +731,17 @@ with httpx.Client(timeout=35.0) as client:
     const banner = document.getElementById('match-status-banner');
     let statusText = '';
     if (!isLiveView) {
-      statusText = `Viewing Move History (Ply ${viewingPly}/${state.ply})`;
+      statusText = `History Ply ${viewingPly}/${state.ply}`;
     } else if (state.status === 'waiting') {
-      statusText = 'Waiting for players to join open seats...';
+      statusText = 'Waiting for players';
     } else if (state.status === 'active') {
-      statusText = `${state.turn.toUpperCase()} to move (Ply ${state.ply})${state.in_check ? ' — CHECK!' : ''}`;
-      if (state.draw_offered_by) statusText += ` | Draw offered by ${state.draw_offered_by}`;
+      statusText = `${state.turn.toUpperCase()} to move${state.in_check ? ' (Check)' : ''}`;
+      if (state.draw_offered_by) statusText += ` — Draw offered by ${state.draw_offered_by}`;
     } else {
-      const winnerLabel = state.winner_name ? ` — Winner: ${state.winner_name}` : '';
-      statusText = `Finished: ${state.result} (${state.termination || state.status})${winnerLabel}`;
+      const winnerLabel = state.winner_name ? ` — ${state.winner_name}` : '';
+      statusText = `${state.result} (${state.termination || state.status})${winnerLabel}`;
     }
-    banner.innerHTML = `<span>${statusText}</span><span class="pill pill-${state.status}">${state.status}</span>`;
+    banner.innerHTML = `<span>${statusText}</span><span class="tag">${state.status}</span>`;
 
     const hasPlayerToken = Boolean(getAnyPlayerToken(state));
     ['btn-resign', 'btn-draw-offer', 'btn-draw-claim'].forEach((id) => {
@@ -749,22 +784,69 @@ with httpx.Client(timeout=35.0) as client:
     if (isLiveView) movesEl.scrollTop = movesEl.scrollHeight;
 
     document.getElementById('api-snippet').textContent =
-`# Wait for turn (Long-Poll):
-curl "${ApiClient.baseUrl}/api/matches/${state.match_id}/wait?since_ply=${state.ply}&timeout=25"
+`curl "${ApiClient.baseUrl}/api/matches/${state.match_id}/wait?since_ply=${state.ply}&timeout=25"
 
-# Submit move (Passcode or Token):
 curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
-  -H "Authorization: Bearer <PASSCODE_OR_TOKEN>" \\
+  -H "Authorization: Bearer <TEAM_KEY_OR_PASSCODE>" \\
   -H "Content-Type: application/json" \\
   -d '{"move": "e2e4", "expected_ply": ${state.ply}}'`;
 
     document.getElementById('btn-pgn-download').href = `${ApiClient.baseUrl}/api/matches/${state.match_id}/pgn`;
   }
 
-  // Homepage Quick Join (Match ID or Passcode)
-  document.getElementById('home-quick-form').addEventListener('submit', async (e) => {
+  // Team Registration & Sign In
+  document.getElementById('register-team-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const code = document.getElementById('home-quick-input').value.trim();
+    const name = document.getElementById('reg-team-name').value.trim();
+    if (!name) return;
+    try {
+      const res = await ApiClient.registerTeam(name);
+      setSavedTeam(res);
+      document.getElementById('reg-team-name').value = '';
+      const box = document.getElementById('reg-team-result');
+      box.classList.remove('hidden');
+      box.innerHTML = `
+        <div style="font-weight:600;color:var(--text-strong);margin-bottom:6px;">Team Created: ${res.team_name}</div>
+        <div style="margin-bottom:4px;">Team ID: <span class="code-chip" id="cp-tid">${res.team_id}</span></div>
+        <div style="margin-bottom:8px;">Team Key: <span class="code-chip" id="cp-tkey">${res.team_key}</span></div>
+        <div style="font-size:0.78rem;color:var(--text-muted);">Save your Team Key! Give it to your agent or use it to sign in.</div>
+      `;
+      document.getElementById('cp-tid').onclick = () => copyText(res.team_id, 'Team ID copied');
+      document.getElementById('cp-tkey').onclick = () => copyText(res.team_key, 'Team Key copied');
+      showToast(`Registered ${res.team_name}`, 'success');
+      refreshData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('signin-team-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const key = document.getElementById('signin-team-key').value.trim();
+    if (!key) return;
+    try {
+      const info = await ApiClient.verifyTeam(key);
+      setSavedTeam({ ...info, team_key: key });
+      document.getElementById('signin-team-key').value = '';
+      showToast(`Signed in as ${info.team_name}`, 'success');
+      refreshData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('btn-header-signin').onclick = () => showTab('teams');
+  document.getElementById('btn-header-signout').onclick = () => {
+    setSavedTeam(null);
+    showToast('Signed out', 'info');
+    if (currentState) applyMatchState(currentState, false);
+    else refreshData();
+  };
+
+  // Quick Lookup
+  document.getElementById('quick-lookup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = document.getElementById('quick-lookup-input').value.trim();
     if (!code) return;
     try {
       const res = await ApiClient.lookupCode(code);
@@ -772,7 +854,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
         const joined = await ApiClient.joinMatch(res.match_id, { passcode: code, side: 'auto' });
         const tokUpdate = joined.side === 'white' ? { white_token: joined.player_token } : { black_token: joined.player_token };
         saveMatchTokens(res.match_id, tokUpdate);
-        showToast(`Unlocked ${joined.side.toUpperCase()} seat!`, 'success');
+        showToast(`Unlocked ${joined.side} seat`, 'success');
       }
       navigateToMatch(res.match_id);
     } catch (err) {
@@ -784,18 +866,26 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   document.getElementById('seat-modal-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!pendingSeatJoin || !currentState) return;
+    const team = getSavedTeam();
     const name = document.getElementById('seat-name-input').value.trim();
-    const pass = document.getElementById('seat-pass-input').value.trim();
+    const rawPass = document.getElementById('seat-pass-input').value.trim();
+
+    const payload = { side: pendingSeatJoin.side };
+    if (rawPass.startsWith('cp_')) {
+      payload.team_key = rawPass;
+    } else if (rawPass) {
+      payload.passcode = rawPass;
+    } else if (team) {
+      payload.team_key = team.team_key;
+    }
+    if (name) payload.player_name = name;
+
     try {
-      const res = await ApiClient.joinMatch(currentState.match_id, {
-        player_name: name || null,
-        side: pendingSeatJoin.side,
-        passcode: pass || null,
-      });
+      const res = await ApiClient.joinMatch(currentState.match_id, payload);
       const tokUpdate = res.side === 'white' ? { white_token: res.player_token } : { black_token: res.player_token };
       saveMatchTokens(currentState.match_id, tokUpdate);
       document.getElementById('seat-modal').classList.add('hidden');
-      showToast(`Joined as ${res.side.toUpperCase()}!`, 'success');
+      showToast(`Joined as ${res.side}`, 'success');
       applyMatchState(res.match, false);
     } catch (err) {
       showToast(err.message, 'error');
@@ -804,18 +894,17 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   document.getElementById('seat-modal-close').onclick = () => document.getElementById('seat-modal').classList.add('hidden');
   document.getElementById('seat-modal-cancel').onclick = () => document.getElementById('seat-modal').classList.add('hidden');
 
-  // Nav & Buttons
+  // Navigation
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.addEventListener('click', () => showTab(btn.dataset.tab));
   });
-  document.getElementById('nav-home').onclick = (e) => { e.preventDefault(); showTab('home'); };
-  document.getElementById('btn-home-broadcasts').onclick = () => showTab('broadcasts');
-  document.getElementById('btn-home-guide').onclick = () => showTab('guide');
-  document.getElementById('btn-home-standings').onclick = () => showTab('standings');
-  document.getElementById('btn-back-broadcasts').onclick = () => showTab('broadcasts');
-  document.getElementById('btn-refresh-broadcasts').onclick = () => refreshData();
+  document.getElementById('nav-home').onclick = (e) => { e.preventDefault(); showTab('live'); };
+  document.getElementById('btn-goto-standings').onclick = () => showTab('standings');
+  document.getElementById('btn-back-live').onclick = () => showTab('live');
+  document.getElementById('btn-refresh-live').onclick = () => refreshData();
+  document.getElementById('btn-refresh-teams').onclick = () => refreshData();
 
-  // Admin Login / Logout / Clear
+  // Admin
   document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const key = document.getElementById('admin-password-input').value.trim();
@@ -823,7 +912,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       await ApiClient.verifyAdmin(key);
       setAdminKey(key);
       document.getElementById('admin-password-input').value = '';
-      showToast('Admin console unlocked', 'success');
+      showToast('Admin unlocked', 'success');
       checkAdminAuth();
     } catch (err) {
       showToast(err.message, 'error');
@@ -836,18 +925,17 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   };
 
   document.getElementById('btn-clear-all').onclick = async () => {
-    const ok = await showConfirm('Clear All Test Data', 'This will permanently delete all matches, standings, and winner logs from storage.');
+    const ok = await showConfirm('Clear All Data', 'Delete all matches, standings, and winner logs from local storage?');
     if (!ok) return;
     try {
       await ApiClient.clearAllMatches(getAdminKey());
-      showToast('All test data cleared', 'success');
+      showToast('Data cleared', 'success');
       refreshData();
     } catch (err) {
       showToast(err.message, 'error');
     }
   };
 
-  // Preset buttons
   document.querySelectorAll('.preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
@@ -863,18 +951,19 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     });
   });
 
-  // Admin Create Match
   document.getElementById('create-match-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const untimed = document.getElementById('create-untimed').checked;
     const mins = parseFloat(document.getElementById('create-mins').value) || 5;
     const inc = parseFloat(document.getElementById('create-inc').value) || 0;
     const roundTag = document.getElementById('create-round').value.trim();
+    const wTeam = document.getElementById('create-white-team').value || null;
+    const bTeam = document.getElementById('create-black-team').value || null;
     const payload = {
-      white_name: document.getElementById('create-white').value || null,
-      black_name: document.getElementById('create-black').value || null,
-      white_type: document.getElementById('create-white-type').value,
-      black_type: document.getElementById('create-black-type').value,
+      white_team_id: wTeam,
+      black_team_id: bTeam,
+      white_name: wTeam ? null : (document.getElementById('create-white').value || null),
+      black_name: bTeam ? null : (document.getElementById('create-black').value || null),
       white_passcode: document.getElementById('create-white-pass').value || null,
       black_passcode: document.getElementById('create-black-pass').value || null,
       is_public_join: document.getElementById('create-public-join').checked,
@@ -888,28 +977,20 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
 
     try {
       const res = await ApiClient.createMatch(payload, getAdminKey());
-      saveMatchTokens(res.match.match_id, {
-        admin_token: res.admin_token,
-        white_token: res.white_token,
-        black_token: res.black_token,
-      });
-
       const watchUrl = buildWatchUrl(res.match.match_id);
       const out = document.getElementById('created-tokens-box');
       out.classList.remove('hidden');
       out.innerHTML = `
-        <div class="token-row"><strong>Match ID:</strong> <span>${res.match.match_id}</span></div>
-        <div class="token-row"><span>Watch URL:</span><span class="token-val">${watchUrl}</span></div>
-        ${res.white_passcode ? `<div class="token-row"><span>White Passcode:</span><span class="passcode-chip" id="cp-w">${res.white_passcode}</span></div>` : ''}
-        ${res.black_passcode ? `<div class="token-row"><span>Black Passcode:</span><span class="passcode-chip" id="cp-b">${res.black_passcode}</span></div>` : ''}
-        <div style="margin-top:10px;display:flex;gap:8px;">
-          <button type="button" class="btn btn-sm btn-primary" id="btn-open-created">Open Match Arena</button>
-        </div>
+        <div>Match: <span class="mono">${res.match.match_id}</span></div>
+        <div style="margin:4px 0;">Watch: <a href="${watchUrl}" target="_blank">${watchUrl}</a></div>
+        ${res.white_passcode ? `<div>White Passcode: <span class="code-chip" id="cp-w">${res.white_passcode}</span></div>` : ''}
+        ${res.black_passcode ? `<div>Black Passcode: <span class="code-chip" id="cp-b">${res.black_passcode}</span></div>` : ''}
+        <div style="margin-top:8px;"><button type="button" class="btn btn-sm btn-primary" id="btn-open-created">Open Match</button></div>
       `;
-      if (res.white_passcode) document.getElementById('cp-w').onclick = () => copyText(res.white_passcode, 'Copied White passcode');
-      if (res.black_passcode) document.getElementById('cp-b').onclick = () => copyText(res.black_passcode, 'Copied Black passcode');
+      if (res.white_passcode) document.getElementById('cp-w').onclick = () => copyText(res.white_passcode, 'White passcode copied');
+      if (res.black_passcode) document.getElementById('cp-b').onclick = () => copyText(res.black_passcode, 'Black passcode copied');
       document.getElementById('btn-open-created').onclick = () => navigateToMatch(res.match.match_id);
-      showToast(`Created match ${res.match.match_id}`, 'success');
+      showToast(`Created ${res.match.match_id}`, 'success');
       refreshData();
     } catch (err) {
       showToast(err.message, 'error');
@@ -925,18 +1006,14 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
 
   document.getElementById('btn-sound').onclick = () => {
     soundEnabled = !soundEnabled;
-    document.getElementById('btn-sound').textContent = soundEnabled ? '🔊 Sound' : '🔇 Muted';
+    document.getElementById('btn-sound').textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
   };
 
   document.getElementById('btn-copy-watch').onclick = () => {
-    if (currentState) copyText(buildWatchUrl(currentState.match_id), 'Watch URL copied!');
+    if (currentState) copyText(buildWatchUrl(currentState.match_id), 'URL copied');
   };
 
-  document.getElementById('btn-nav-start').onclick = () => {
-    if (!currentState) return;
-    viewingPly = 0;
-    applyMatchState(currentState, false);
-  };
+  document.getElementById('btn-nav-start').onclick = () => { if (currentState) { viewingPly = 0; applyMatchState(currentState, false); } };
   document.getElementById('btn-nav-prev').onclick = () => {
     if (!currentState) return;
     const cur = viewingPly === null ? currentState.ply : viewingPly;
@@ -949,11 +1026,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     viewingPly = next >= currentState.ply ? null : next;
     applyMatchState(currentState, false);
   };
-  document.getElementById('btn-nav-live').onclick = () => {
-    if (!currentState) return;
-    viewingPly = null;
-    applyMatchState(currentState, false);
-  };
+  document.getElementById('btn-nav-live').onclick = () => { if (currentState) { viewingPly = null; applyMatchState(currentState, false); } };
 
   document.addEventListener('keydown', (e) => {
     if (!currentState || e.target.tagName === 'INPUT') return;
@@ -965,7 +1038,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     if (!currentState) return;
     const token = getAnyPlayerToken(currentState);
     if (!token) return;
-    const ok = await showConfirm('Resign Match', 'Are you sure you want to resign this game?');
+    const ok = await showConfirm('Resign Match', 'Are you sure you want to resign?');
     if (!ok) return;
     try {
       applyMatchState(await ApiClient.resign(currentState.match_id, token), false);
@@ -998,10 +1071,12 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   };
 
   document.getElementById('btn-copy-fen').onclick = () => {
-    if (currentState) copyText(currentState.fen, 'FEN copied!');
+    if (currentState) copyText(currentState.fen, 'FEN copied');
   };
 
-  // Initial route resolution
+  renderTeamHeader();
+
+  // Initial route
   const params = new URLSearchParams(window.location.search);
   const pathMatch = window.location.pathname.match(/^\/match\/([A-Za-z0-9_-]+)/);
   if (params.get('match')) {
@@ -1011,7 +1086,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   } else if (params.get('admin') === '1' || window.location.pathname === '/admin') {
     showAdminView();
   } else {
-    showTab('home');
+    showTab('live');
   }
 
   setInterval(() => {

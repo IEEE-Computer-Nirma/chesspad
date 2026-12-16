@@ -38,6 +38,35 @@ class ClockStartMode(str, Enum):
 SeatType = Literal["agent", "human", "open"]
 
 
+class RegisterTeamRequest(BaseModel):
+    team_name: str = Field(..., min_length=2, max_length=40, description="Display name of the team.")
+
+    @field_validator("team_name")
+    @classmethod
+    def clean_team_name(cls, v: str) -> str:
+        cleaned = " ".join(v.strip().split())
+        if len(cleaned) < 2:
+            raise ValueError("team_name must be at least 2 characters")
+        return cleaned
+
+
+class RegisterTeamResponse(BaseModel):
+    team_id: str
+    team_name: str
+    team_key: str
+    created_at_iso: str
+
+
+class TeamPublicInfo(BaseModel):
+    team_id: str
+    team_name: str
+    created_at_iso: str
+
+
+class VerifyTeamRequest(BaseModel):
+    team_key: str = Field(..., min_length=4, max_length=128)
+
+
 class ErrorResponse(BaseModel):
     code: str
     message: str
@@ -45,6 +74,8 @@ class ErrorResponse(BaseModel):
 
 
 class CreateMatchRequest(BaseModel):
+    white_team_id: Optional[str] = Field(default=None, max_length=64, description="Registered team_id for White.")
+    black_team_id: Optional[str] = Field(default=None, max_length=64, description="Registered team_id for Black.")
     white_name: Optional[str] = Field(default=None, max_length=64, description="White player or bot name. Leave empty for open seat.")
     black_name: Optional[str] = Field(default=None, max_length=64, description="Black player or bot name. Leave empty for open seat.")
     white_type: SeatType = Field(default="agent", description="Seat type for White: agent, human, or open.")
@@ -73,8 +104,9 @@ class JoinMatchRequest(BaseModel):
     player_name: Optional[str] = Field(default=None, max_length=64, description="Display name of the joining player or bot.")
     side: Literal["white", "black", "random", "auto"] = Field(default="auto", description="Requested side or 'auto' when using a passcode.")
     passcode: Optional[str] = Field(default=None, max_length=48, description="Optional memorable passcode to unlock a seat.")
+    team_key: Optional[str] = Field(default=None, max_length=128, description="Registered team_key to claim an open or assigned seat.")
 
-    @field_validator("player_name", "passcode")
+    @field_validator("player_name", "passcode", "team_key")
     @classmethod
     def strip_player_name(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
@@ -112,6 +144,7 @@ class ClockSnapshot(BaseModel):
 
 
 class PlayerSlot(BaseModel):
+    team_id: Optional[str] = None
     name: Optional[str] = None
     joined: bool = False
     seat_type: SeatType = "open"

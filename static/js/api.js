@@ -52,6 +52,24 @@ const ApiClient = {
     return this.request(`/api/lookup?code=${encodeURIComponent(code)}`);
   },
 
+  listTeams() {
+    return this.request('/api/teams');
+  },
+
+  registerTeam(teamName) {
+    return this.request('/api/teams/register', {
+      method: 'POST',
+      body: JSON.stringify({ team_name: teamName }),
+    });
+  },
+
+  verifyTeam(teamKey) {
+    return this.request('/api/teams/verify', {
+      method: 'POST',
+      body: JSON.stringify({ team_key: teamKey }),
+    });
+  },
+
   getResults(round = '') {
     const q = round ? `?round=${encodeURIComponent(round)}` : '';
     return this.request(`/api/results${q}`);

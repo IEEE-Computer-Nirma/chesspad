@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
@@ -14,6 +16,7 @@ from fastapi import WebSocket
 from app.clock import ChessClock
 from app.config import settings
 from app.engine import ChessEngine, EngineError
+from app.hf_sync import HFDatasetSync
 from app.models import (
     AdminMatchCredential,
     ClockStartMode,
@@ -27,11 +30,22 @@ from app.models import (
     MatchSummaryResponse,
     MoveRecord,
     PlayerSlot,
+    RegisterTeamResponse,
     SeatType,
     StandingEntry,
+    TeamPublicInfo,
     TerminationReason,
 )
 from app.storage import MatchStorage
+
+
+def _hash_key(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def _slugify_team(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return slug[:28] or f"team-{secrets.token_hex(3)}"
 
 
 def utc_now_iso() -> str:
@@ -68,6 +82,8 @@ class MatchSession:
         auto_claim_draw: bool,
         white_name: Optional[str],
         black_name: Optional[str],
+        white_team_id: Optional[str] = None,
+        black_team_id: Optional[str] = None,
         white_type: SeatType = "agent",
         black_type: SeatType = "agent",
         white_joined: bool,
@@ -95,6 +111,8 @@ class MatchSession:
         self.auto_claim_draw = auto_claim_draw
         self.white_name = white_name
         self.black_name = black_name
+        self.white_team_id = white_team_id
+        self.black_team_id = black_team_id
         self.white_type: SeatType = white_type
         self.black_type: SeatType = black_type
         self.white_joined = white_joined
@@ -120,7 +138,16 @@ class MatchSession:
         self.websockets: set[WebSocket] = set()
         self.timeout_task: Optional[asyncio.Task] = None
 
-    def resolve_side(self, token: Optional[str]) -> Optional[Literal["white", "black"]]:
+    def resolve_side(
+        self,
+        token: Optional[str],
+        team_id_lookup: Optional[str] = None,
+    ) -> Optional[Literal["white", "black"]]:
+        if team_id_lookup:
+            if self.white_team_id and team_id_lookup == self.white_team_id:
+                return "white"
+            if self.black_team_id and team_id_lookup == self.black_team_id:
+                return "black"
         if not token:
             return None
         if self.white_token and secrets.compare_digest(token, self.white_token):
@@ -160,12 +187,14 @@ class MatchSession:
             clock_start_mode=self.clock_start_mode,
             auto_claim_draw=self.auto_claim_draw,
             white=PlayerSlot(
+                team_id=self.white_team_id,
                 name=self.white_name,
                 joined=self.white_joined,
                 seat_type=self.white_type,
                 has_passcode=bool(self.white_passcode),
             ),
             black=PlayerSlot(
+                team_id=self.black_team_id,
                 name=self.black_name,
                 joined=self.black_joined,
                 seat_type=self.black_type,
@@ -203,12 +232,14 @@ class MatchSession:
             turn=self.engine.turn,
             ply=self.engine.ply,
             white=PlayerSlot(
+                team_id=self.white_team_id,
                 name=self.white_name,
                 joined=self.white_joined,
                 seat_type=self.white_type,
                 has_passcode=bool(self.white_passcode),
             ),
             black=PlayerSlot(
+                team_id=self.black_team_id,
                 name=self.black_name,
                 joined=self.black_joined,
                 seat_type=self.black_type,
@@ -226,14 +257,113 @@ class MatchSession:
 
 
 class MatchManager:
-    """Coordinates all active and historical chess match sessions."""
+    """Coordinates all active and historical chess match sessions and team registry."""
 
-    def __init__(self, storage: Optional[MatchStorage] = None) -> None:
+    def __init__(
+        self,
+        storage: Optional[MatchStorage] = None,
+        hf_sync: Optional[HFDatasetSync] = None,
+    ) -> None:
         self.storage = storage or MatchStorage(settings.db_path)
+        self.hf_sync = hf_sync or HFDatasetSync()
         self.sessions: dict[str, MatchSession] = {}
+        self.teams: dict[str, dict] = {}
+        self.teams_by_key_hash: dict[str, str] = {}
+        self.historical_results: list[MatchResultLogEntry] = []
+
+    def _index_team(self, row: dict) -> None:
+        self.teams[row["team_id"]] = row
+        self.teams_by_key_hash[row["team_key_hash"]] = row["team_id"]
+
+    def resolve_team_by_key(self, raw_key: Optional[str]) -> Optional[dict]:
+        if not raw_key:
+            return None
+        tid = self.teams_by_key_hash.get(_hash_key(raw_key.strip()))
+        return self.teams.get(tid) if tid else None
+
+    async def register_team(self, team_name: str) -> RegisterTeamResponse:
+        lower = team_name.lower()
+        for t in self.teams.values():
+            if t["team_name"].lower() == lower:
+                raise EngineError("TEAM_EXISTS", f"Team name '{team_name}' is already registered.", status_code=409)
+
+        base_slug = _slugify_team(team_name)
+        team_id = base_slug
+        suffix = 2
+        while team_id in self.teams:
+            team_id = f"{base_slug}-{suffix}"
+            suffix += 1
+
+        team_key = f"cp_{team_id.replace('-', '_')}_{secrets.token_hex(3)}"
+        key_hash = _hash_key(team_key)
+        created_at = utc_now_iso()
+
+        row = {
+            "team_id": team_id,
+            "team_name": team_name,
+            "team_name_lower": lower,
+            "team_key_hash": key_hash,
+            "created_at_iso": created_at,
+        }
+        self._index_team(row)
+        self.storage.save_team(team_id, team_name, key_hash, created_at)
+
+        if self.hf_sync.enabled:
+            asyncio.create_task(self.hf_sync.upload_teams(list(self.teams.values())))
+
+        return RegisterTeamResponse(
+            team_id=team_id,
+            team_name=team_name,
+            team_key=team_key,
+            created_at_iso=created_at,
+        )
+
+    def verify_team_key(self, team_key: str) -> TeamPublicInfo:
+        team = self.resolve_team_by_key(team_key)
+        if not team:
+            raise EngineError("INVALID_TEAM_KEY", "Invalid team_key.", status_code=401)
+        return TeamPublicInfo(
+            team_id=team["team_id"],
+            team_name=team["team_name"],
+            created_at_iso=team["created_at_iso"],
+        )
+
+    def list_teams(self) -> list[TeamPublicInfo]:
+        return [
+            TeamPublicInfo(
+                team_id=t["team_id"],
+                team_name=t["team_name"],
+                created_at_iso=t["created_at_iso"],
+            )
+            for t in self.teams.values()
+        ]
 
     def load_from_storage(self) -> None:
+        for t in self.storage.load_all_teams():
+            self._index_team(t)
+
+        if not self.teams and self.hf_sync.repo_id:
+            restored_teams = self.hf_sync.download_json_sync("teams.json")
+            if isinstance(restored_teams, list):
+                for t in restored_teams:
+                    if "team_id" in t and "team_name" in t and "team_key_hash" in t:
+                        self._index_team(t)
+                        self.storage.save_team(
+                            t["team_id"],
+                            t["team_name"],
+                            t["team_key_hash"],
+                            t.get("created_at_iso", utc_now_iso()),
+                        )
+
         rows = self.storage.load_all_matches()
+        if not rows and self.hf_sync.repo_id:
+            restored_results = self.hf_sync.download_json_sync("results.jsonl")
+            if isinstance(restored_results, list):
+                for r in restored_results:
+                    try:
+                        self.historical_results.append(MatchResultLogEntry(**r))
+                    except Exception:
+                        continue
         for row in rows:
             try:
                 engine = ChessEngine(start_fen=row["start_fen"])
@@ -269,6 +399,8 @@ class MatchManager:
                     auto_claim_draw=bool(row["auto_claim_draw"]),
                     white_name=row["white_name"],
                     black_name=row["black_name"],
+                    white_team_id=row.get("white_team_id"),
+                    black_team_id=row.get("black_team_id"),
                     white_type=row.get("white_type") or "agent",
                     black_type=row.get("black_type") or "agent",
                     white_joined=bool(row["white_joined"]),
@@ -339,6 +471,7 @@ class MatchManager:
             session.websockets.clear()
 
         self.sessions.clear()
+        self.historical_results.clear()
         self.storage.clear_all()
         return {"cleared": count}
 
@@ -357,13 +490,7 @@ class MatchManager:
 
     def get_results_log(self, round_filter: Optional[str] = None) -> list[MatchResultLogEntry]:
         completed = [s for s in self.sessions.values() if s.status == MatchStatus.COMPLETED]
-        if round_filter:
-            completed = [
-                s for s in completed
-                if s.metadata and str(s.metadata.get("round", "")).lower() == round_filter.lower()
-            ]
-        completed.sort(key=lambda s: s.updated_at_iso, reverse=True)
-        return [
+        entries = [
             MatchResultLogEntry(
                 match_id=s.match_id,
                 round=str(s.metadata.get("round")) if s.metadata and s.metadata.get("round") else None,
@@ -379,6 +506,14 @@ class MatchManager:
             )
             for s in completed
         ]
+        seen_ids = {e.match_id for e in entries}
+        for hist in self.historical_results:
+            if hist.match_id not in seen_ids:
+                entries.append(hist)
+        if round_filter:
+            entries = [e for e in entries if e.round and e.round.lower() == round_filter.lower()]
+        entries.sort(key=lambda e: e.updated_at_iso, reverse=True)
+        return entries
 
     def get_standings(self, round_filter: Optional[str] = None) -> list[StandingEntry]:
         logs = self.get_results_log(round_filter=round_filter)
@@ -519,6 +654,37 @@ class MatchManager:
 
         session.timeout_task = asyncio.create_task(_watchdog())
 
+    def _resolve_actor_side(self, session: MatchSession, token: Optional[str]) -> Optional[Literal["white", "black"]]:
+        team = self.resolve_team_by_key(token)
+        team_id = team["team_id"] if team else None
+        return session.resolve_side(token, team_id_lookup=team_id)
+
+    def _schedule_hf_upload(self, session: MatchSession) -> None:
+        if not self.hf_sync.enabled or session.status != MatchStatus.COMPLETED:
+            return
+        state_dict = session.to_state_response(include_moves=True).model_dump()
+        tc = "-" if session.clock.untimed else f"{session.clock.initial_ms // 1000}+{session.clock.increment_ms // 1000}"
+        date_str = session.created_at_iso[:10].replace("-", ".")
+        pgn_str = session.engine.export_pgn(
+            match_id=session.match_id,
+            white_name=session.white_name or "White",
+            black_name=session.black_name or "Black",
+            result=session.result or "*",
+            termination=session.termination,
+            time_control=tc,
+            date_str=date_str,
+            moves=list(session.moves),
+        )
+        all_results = [r.model_dump() for r in self.get_results_log()]
+        asyncio.create_task(
+            self.hf_sync.upload_completed_match(
+                match_id=session.match_id,
+                match_state=state_dict,
+                pgn_str=pgn_str,
+                all_results=all_results,
+            )
+        )
+
     def _apply_timeout_locked(self, session: MatchSession, flagged_side: Literal["white", "black"]) -> None:
         session.clock.stop()
         if flagged_side == "white":
@@ -541,6 +707,7 @@ class MatchManager:
         session.updated_at_iso = utc_now_iso()
         self._cancel_timeout(session)
         self._persist(session)
+        self._schedule_hf_upload(session)
 
     def _check_live_flag_locked(self, session: MatchSession) -> bool:
         if session.status != MatchStatus.ACTIVE:
@@ -564,8 +731,25 @@ class MatchManager:
             match_id = f"m_{secrets.token_hex(4)}"
 
         admin_token = _new_token("adm")
-        white_joined = req.white_name is not None
-        black_joined = req.black_name is not None
+
+        white_name = req.white_name
+        black_name = req.black_name
+        white_team_id = req.white_team_id
+        black_team_id = req.black_team_id
+
+        if white_team_id:
+            t_w = self.teams.get(white_team_id)
+            if not t_w:
+                raise EngineError("TEAM_NOT_FOUND", f"White team '{white_team_id}' not found.", status_code=404)
+            white_name = t_w["team_name"]
+        if black_team_id:
+            t_b = self.teams.get(black_team_id)
+            if not t_b:
+                raise EngineError("TEAM_NOT_FOUND", f"Black team '{black_team_id}' not found.", status_code=404)
+            black_name = t_b["team_name"]
+
+        white_joined = white_name is not None
+        black_joined = black_name is not None
         white_type: SeatType = "open" if (not white_joined and not req.white_passcode) else req.white_type
         black_type: SeatType = "open" if (not black_joined and not req.black_passcode) else req.black_type
 
@@ -583,8 +767,10 @@ class MatchManager:
             clock=clock,
             clock_start_mode=req.clock_start_mode,
             auto_claim_draw=req.auto_claim_draw,
-            white_name=req.white_name,
-            black_name=req.black_name,
+            white_name=white_name,
+            black_name=black_name,
+            white_team_id=white_team_id,
+            black_team_id=black_team_id,
             white_type=white_type,
             black_type=black_type,
             white_joined=white_joined,
@@ -623,6 +809,9 @@ class MatchManager:
 
             chosen_side: Optional[Literal["white", "black"]] = None
             unlocked_by_passcode = False
+            team = self.resolve_team_by_key(req.team_key) if req.team_key else None
+            if req.team_key and not team:
+                raise EngineError("INVALID_TEAM_KEY", "Invalid team_key.", status_code=401)
 
             if req.passcode:
                 if session.white_passcode and secrets.compare_digest(req.passcode, session.white_passcode):
@@ -633,33 +822,59 @@ class MatchManager:
                     unlocked_by_passcode = True
                 else:
                     raise EngineError("INVALID_PASSCODE", "Invalid passcode for this match.", status_code=401)
+            elif team:
+                # Team key can unlock its assigned seat OR claim an open seat
+                if session.white_team_id == team["team_id"] and req.side in ("auto", "white"):
+                    chosen_side = "white"
+                    unlocked_by_passcode = True
+                elif session.black_team_id == team["team_id"] and req.side in ("auto", "black"):
+                    chosen_side = "black"
+                    unlocked_by_passcode = True
+                elif req.side == "white" and not session.white_joined and not session.white_team_id:
+                    chosen_side = "white"
+                elif req.side == "black" and not session.black_joined and not session.black_team_id:
+                    chosen_side = "black"
+                elif req.side in ("auto", "random"):
+                    open_sides: list[Literal["white", "black"]] = []
+                    if not session.white_joined and not session.white_team_id:
+                        open_sides.append("white")
+                    if not session.black_joined and not session.black_team_id:
+                        open_sides.append("black")
+                    if not open_sides:
+                        raise EngineError("SEAT_TAKEN", "No open seats available for your team.", status_code=409)
+                    chosen_side = open_sides[0] if req.side == "auto" else secrets.choice(open_sides)
+                else:
+                    raise EngineError("SEAT_TAKEN", "Requested seat is not available for your team.", status_code=409)
             else:
                 if req.side == "white":
                     if session.white_joined:
                         raise EngineError("SEAT_TAKEN", "White seat is already occupied.", status_code=409)
                     if session.white_passcode and not session.is_public_join and session.white_type != "open":
-                        raise EngineError("PASSCODE_REQUIRED", "White seat requires a passcode.", status_code=401)
+                        raise EngineError("PASSCODE_REQUIRED", "White seat requires a passcode or team_key.", status_code=401)
                     chosen_side = "white"
                 elif req.side == "black":
                     if session.black_joined:
                         raise EngineError("SEAT_TAKEN", "Black seat is already occupied.", status_code=409)
                     if session.black_passcode and not session.is_public_join and session.black_type != "open":
-                        raise EngineError("PASSCODE_REQUIRED", "Black seat requires a passcode.", status_code=401)
+                        raise EngineError("PASSCODE_REQUIRED", "Black seat requires a passcode or team_key.", status_code=401)
                     chosen_side = "black"
                 else:
-                    open_sides: list[Literal["white", "black"]] = []
+                    open_sides = []
                     if not session.white_joined and (session.is_public_join or session.white_type == "open" or not session.white_passcode):
                         open_sides.append("white")
                     if not session.black_joined and (session.is_public_join or session.black_type == "open" or not session.black_passcode):
                         open_sides.append("black")
                     if not open_sides:
-                        raise EngineError("PASSCODE_REQUIRED", "No public open seats available; passcode required.", status_code=401)
+                        raise EngineError("PASSCODE_REQUIRED", "No public open seats available; passcode or team_key required.", status_code=401)
                     chosen_side = secrets.choice(open_sides)
 
             if chosen_side == "white":
                 token = session.white_token or _new_token("wht")
                 session.white_token = token
-                if req.player_name and (not session.white_joined or not unlocked_by_passcode):
+                if team:
+                    session.white_team_id = team["team_id"]
+                    session.white_name = team["team_name"]
+                elif req.player_name and (not session.white_joined or not unlocked_by_passcode):
                     session.white_name = req.player_name
                 elif not session.white_name:
                     session.white_name = req.player_name or "White"
@@ -667,7 +882,10 @@ class MatchManager:
             else:
                 token = session.black_token or _new_token("blk")
                 session.black_token = token
-                if req.player_name and (not session.black_joined or not unlocked_by_passcode):
+                if team:
+                    session.black_team_id = team["team_id"]
+                    session.black_name = team["team_name"]
+                elif req.player_name and (not session.black_joined or not unlocked_by_passcode):
                     session.black_name = req.player_name
                 elif not session.black_name:
                     session.black_name = req.player_name or "Black"
@@ -742,9 +960,9 @@ class MatchManager:
             if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
                 raise EngineError("GAME_OVER", "Match is already finished.", status_code=409)
 
-            actor_side = session.resolve_side(token)
+            actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
-                raise EngineError("UNAUTHORIZED", "Valid player token is required to submit a move.", status_code=401)
+                raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required to submit a move.", status_code=401)
 
             if actor_side != session.engine.turn:
                 raise EngineError(
@@ -800,6 +1018,8 @@ class MatchManager:
 
             self.storage.save_move(session.match_id, move_rec)
             self._persist(session)
+            if outcome.is_game_over:
+                self._schedule_hf_upload(session)
             state = session.to_state_response(include_moves=True)
             event_name = "game_over" if outcome.is_game_over else "move_made"
 
@@ -814,9 +1034,9 @@ class MatchManager:
             if session.status != MatchStatus.ACTIVE:
                 raise EngineError("GAME_OVER", "Can only resign an active match.", status_code=409)
 
-            actor_side = session.resolve_side(token)
+            actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
-                raise EngineError("UNAUTHORIZED", "Valid player token is required to resign.", status_code=401)
+                raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required to resign.", status_code=401)
 
             winner: Literal["white", "black"] = "black" if actor_side == "white" else "white"
             session.status = MatchStatus.COMPLETED
@@ -828,6 +1048,7 @@ class MatchManager:
             self._cancel_timeout(session)
             session.updated_at_iso = utc_now_iso()
             self._persist(session)
+            self._schedule_hf_upload(session)
             state = session.to_state_response(include_moves=True)
 
         await self._notify(session, "game_over", {"reason": "resignation", "resigned_by": actor_side})
@@ -841,9 +1062,9 @@ class MatchManager:
             if session.status != MatchStatus.ACTIVE:
                 raise EngineError("GAME_OVER", "Can only offer/accept a draw in an active match.", status_code=409)
 
-            actor_side = session.resolve_side(token)
+            actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
-                raise EngineError("UNAUTHORIZED", "Valid player token is required.", status_code=401)
+                raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required.", status_code=401)
 
             opponent: Literal["white", "black"] = "black" if actor_side == "white" else "white"
             if session.draw_offered_by == opponent:
@@ -861,6 +1082,8 @@ class MatchManager:
 
             session.updated_at_iso = utc_now_iso()
             self._persist(session)
+            if event_name == "game_over":
+                self._schedule_hf_upload(session)
             state = session.to_state_response(include_moves=True)
 
         await self._notify(session, event_name, {"by": actor_side})
@@ -874,9 +1097,9 @@ class MatchManager:
             if session.status != MatchStatus.ACTIVE:
                 raise EngineError("GAME_OVER", "Match is not active.", status_code=409)
 
-            actor_side = session.resolve_side(token)
+            actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
-                raise EngineError("UNAUTHORIZED", "Valid player token is required.", status_code=401)
+                raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required.", status_code=401)
 
             reason = session.engine.claim_draw_reason()
             if reason is None:
@@ -895,6 +1118,7 @@ class MatchManager:
             self._cancel_timeout(session)
             session.updated_at_iso = utc_now_iso()
             self._persist(session)
+            self._schedule_hf_upload(session)
             state = session.to_state_response(include_moves=True)
 
         await self._notify(session, "game_over", {"reason": reason.value, "claimed_by": actor_side})
