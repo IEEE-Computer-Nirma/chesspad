@@ -11,7 +11,15 @@ from fastapi.responses import PlainTextResponse
 
 from app.config import settings
 from app.engine import EngineError
-from app.models import AdminMatchCredential, MatchResultLogEntry, StandingEntry
+from app.models import (
+    AdminMatchCredential,
+    AdminSettingsRequest,
+    BatchPairingsRequest,
+    CreateMatchResponse,
+    MatchResultLogEntry,
+    RegisterTeamResponse,
+    StandingEntry,
+)
 
 router = APIRouter(prefix="/api", tags=["Competition"])
 
@@ -45,6 +53,45 @@ async def list_admin_matches(
 ) -> list[AdminMatchCredential]:
     _check_admin(authorization, x_admin_key)
     return request.app.state.manager.list_admin_credentials()
+
+
+@router.post("/admin/teams/{team_id}/rotate-key", response_model=RegisterTeamResponse, summary="Rotate a team's secret team_key (Admin only)")
+async def rotate_team_key(
+    request: Request,
+    team_id: str,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> RegisterTeamResponse:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.rotate_team_key(team_id)
+
+
+@router.post("/admin/pairings", response_model=list[CreateMatchResponse], status_code=201, summary="Create round-robin pairings for selected teams (Admin only)")
+async def create_round_robin_pairings(
+    request: Request,
+    body: BatchPairingsRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> list[CreateMatchResponse]:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.create_round_robin_pairings(body)
+
+
+@router.get("/admin/settings", summary="Get public/admin runtime settings")
+async def get_settings(request: Request) -> dict:
+    return {"registration_open": request.app.state.manager.registration_open}
+
+
+@router.post("/admin/settings", summary="Update runtime settings such as registration_open (Admin only)")
+async def update_settings(
+    request: Request,
+    body: AdminSettingsRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    request.app.state.manager.registration_open = body.registration_open
+    return {"registration_open": request.app.state.manager.registration_open}
 
 
 @router.get("/lookup", summary="Resolve a Match ID or memorable passcode")

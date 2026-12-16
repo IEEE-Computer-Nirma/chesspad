@@ -347,3 +347,55 @@ async def test_team_registration_strict_auth_and_hf_sync(client: httpx.AsyncClie
     assert results[0]["winner_name"] == "Nirma Knights"
     await asyncio.sleep(0.05)
     assert ("match", mid) in uploads
+
+    # Team profile returns stats & match history
+    prof = (await client.get(f"/api/teams/{t1['team_id']}/matches")).json()
+    assert prof["stats"]["wins"] == 1
+    assert len(prof["completed_matches"]) == 1
+    assert prof["completed_matches"][0]["match_id"] == mid
+
+
+@pytest.mark.asyncio
+async def test_rotate_key_pairings_registration_toggle_and_first_move_grace(client: httpx.AsyncClient):
+    t1 = (await client.post("/api/teams/register", json={"team_name": "Team One"})).json()
+    t2 = (await client.post("/api/teams/register", json={"team_name": "Team Two"})).json()
+    t3 = (await client.post("/api/teams/register", json={"team_name": "Team Three"})).json()
+
+    # Rotate key for Team One
+    rot = (await client.post(f"/api/admin/teams/{t1['team_id']}/rotate-key")).json()
+    assert rot["team_key"] != t1["team_key"]
+    assert (await client.post("/api/teams/verify", json={"team_key": t1["team_key"]})).status_code == 401
+    assert (await client.post("/api/teams/verify", json={"team_key": rot["team_key"]})).status_code == 200
+
+    # Close registration
+    set_res = await client.post("/api/admin/settings", json={"registration_open": False})
+    assert set_res.status_code == 200
+    assert set_res.json()["registration_open"] is False
+    closed = await client.post("/api/teams/register", json={"team_name": "Team Four"})
+    assert closed.status_code == 403
+
+    # Batch round-robin pairings for 3 teams -> 3 matches
+    pairings = await client.post(
+        "/api/admin/pairings",
+        json={"team_ids": [t1["team_id"], t2["team_id"], t3["team_id"]], "round_prefix": "Swiss R1"},
+    )
+    assert pairings.status_code == 201
+    assert len(pairings.json()) == 3
+
+    # First-move grace timeout (50ms in test) forfeits White if no move made
+    grace_match = (await client.post(
+        "/api/matches",
+        json={
+            "white_team_id": t1["team_id"],
+            "black_team_id": t2["team_id"],
+            "initial_ms": 60_000,
+            "clock_start_mode": "first_move",
+            "first_move_timeout_ms": 50,
+        },
+    )).json()
+    g_mid = grace_match["match"]["match_id"]
+    await asyncio.sleep(0.1)
+    g_state = (await client.get(f"/api/matches/{g_mid}")).json()
+    assert g_state["status"] == "completed"
+    assert g_state["winner"] == "black"
+    assert g_state["termination"] == "timeout"

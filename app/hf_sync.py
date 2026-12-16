@@ -91,6 +91,18 @@ class HFDatasetSync:
         await asyncio.to_thread(_work)
 
     def download_json_sync(self, filename: str) -> Optional[Any]:
+        text = self.download_text_sync(filename)
+        if not text:
+            return None
+        try:
+            if filename.endswith(".jsonl"):
+                return [json.loads(line) for line in text.splitlines() if line.strip()]
+            return json.loads(text)
+        except Exception as exc:
+            logger.info("Failed parsing %s from HF dataset: %s", filename, exc)
+            return None
+
+    def download_text_sync(self, filename: str) -> Optional[str]:
         if not self.repo_id:
             return None
         try:
@@ -103,11 +115,7 @@ class HFDatasetSync:
             )
             with open(local_path, "r", encoding="utf-8") as fh:
                 content = fh.read().strip()
-                if not content:
-                    return None
-                if filename.endswith(".jsonl"):
-                    return [json.loads(line) for line in content.splitlines() if line.strip()]
-                return json.loads(content)
+                return content if content else None
         except Exception as exc:
             logger.info("Skipping restore of %s from HF dataset: %s", filename, exc)
             return None

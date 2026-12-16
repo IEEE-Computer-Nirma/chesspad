@@ -352,6 +352,43 @@ with httpx.Client(timeout=35.0) as client:
       const liveMatches = matches.filter((m) => m.status === 'active' || m.status === 'waiting');
       const completedMatches = matches.filter((m) => m.status === 'completed');
 
+      // Your Assigned Match Rooms (for signed-in team)
+      const myRoomsPanel = document.getElementById('my-rooms-panel');
+      const myRoomsBody = document.getElementById('my-rooms-tbody');
+      const savedTeam = getSavedTeam();
+      const myRooms = savedTeam
+        ? liveMatches.filter((m) => m.white.team_id === savedTeam.team_id || m.black.team_id === savedTeam.team_id)
+        : [];
+      if (myRooms.length) {
+        myRoomsPanel.classList.remove('hidden');
+        myRoomsBody.innerHTML = '';
+        for (const m of myRooms) {
+          const isWhite = m.white.team_id === savedTeam.team_id;
+          const opp = isWhite ? (m.black.name || 'Open') : (m.white.name || 'Open');
+          const roundTag = m.metadata && m.metadata.round ? m.metadata.round : '-';
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="mono">${m.match_id}</td>
+            <td>${roundTag}</td>
+            <td><strong>${isWhite ? 'White' : 'Black'}</strong></td>
+            <td>${opp}</td>
+            <td><span class="tag tag-live">${m.status}</span></td>
+            <td style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-primary btn-enter">Enter Room</button>
+              <button class="btn btn-sm btn-copy-agent">Copy Agent Config</button>
+            </td>
+          `;
+          tr.querySelector('.btn-enter').onclick = () => navigateToMatch(m.match_id);
+          tr.querySelector('.btn-copy-agent').onclick = () => copyText(
+            `BASE_URL=${ApiClient.baseUrl}\nMATCH_ID=${m.match_id}\nTEAM_KEY=${savedTeam.team_key}`,
+            'Agent config copied'
+          );
+          myRoomsBody.appendChild(tr);
+        }
+      } else {
+        myRoomsPanel.classList.add('hidden');
+      }
+
       // Active & Open Matches Table
       const liveBody = document.getElementById('live-matches-tbody');
       liveBody.innerHTML = '';
@@ -460,7 +497,7 @@ with httpx.Client(timeout=35.0) as client:
         }
       }
 
-      // Registered Teams Table
+      // Registered Teams Table (clickable to view team matches)
       const teamsBody = document.getElementById('teams-tbody');
       teamsBody.innerHTML = '';
       if (!teams.length) {
@@ -468,16 +505,25 @@ with httpx.Client(timeout=35.0) as client:
       } else {
         for (const t of teams) {
           const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
           tr.innerHTML = `
             <td><strong>${t.team_name}</strong></td>
             <td class="mono">${t.team_id}</td>
           `;
+          tr.onclick = () => openTeamProfile(t.team_id);
           teamsBody.appendChild(tr);
         }
       }
 
       // Admin Dropdowns & Credentials Sheet
       if (!document.getElementById('admin-panel').classList.contains('hidden')) {
+        try {
+          const st = await ApiClient.getSettings();
+          document.getElementById('admin-reg-toggle').checked = Boolean(st.registration_open);
+        } catch {
+          // ignore
+        }
+
         const wSel = document.getElementById('create-white-team');
         const bSel = document.getElementById('create-black-team');
         const prevW = wSel.value;
@@ -488,6 +534,53 @@ with httpx.Client(timeout=35.0) as client:
         bSel.innerHTML = optsHtml;
         if (prevW) wSel.value = prevW;
         if (prevB) bSel.value = prevB;
+
+        // Pairings team checkboxes
+        const pairList = document.getElementById('pairings-teams-list');
+        const checkedSet = new Set(Array.from(pairList.querySelectorAll('input:checked')).map((el) => el.value));
+        pairList.innerHTML = '';
+        if (!teams.length) {
+          pairList.innerHTML = '<small style="color:var(--text-muted);">No teams registered yet.</small>';
+        } else {
+          for (const t of teams) {
+            const lbl = document.createElement('label');
+            lbl.className = 'checkbox-row';
+            lbl.style.margin = '0';
+            lbl.innerHTML = `<input type="checkbox" value="${t.team_id}" ${checkedSet.has(t.team_id) ? 'checked' : ''} /> <span>${t.team_name} (${t.team_id})</span>`;
+            pairList.appendChild(lbl);
+          }
+        }
+
+        // Admin Teams (Rotate Key)
+        const admTeamsBody = document.getElementById('admin-teams-tbody');
+        admTeamsBody.innerHTML = '';
+        if (!teams.length) {
+          admTeamsBody.innerHTML = '<tr><td colspan="3" style="color:var(--text-muted);text-align:center;">No teams yet.</td></tr>';
+        } else {
+          for (const t of teams) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><strong>${t.team_name}</strong></td>
+              <td class="mono">${t.team_id}</td>
+              <td><button class="btn btn-sm btn-rotate">Reset Key</button></td>
+            `;
+            tr.querySelector('.btn-rotate').onclick = async () => {
+              const ok = await showConfirm('Reset Team Key', `Generate a new team_key for ${t.team_name}? Their old key will stop working.`);
+              if (!ok) return;
+              try {
+                const rot = await ApiClient.rotateTeamKey(t.team_id, getAdminKey());
+                const rbox = document.getElementById('admin-rotated-key-box');
+                rbox.classList.remove('hidden');
+                rbox.innerHTML = `New key for <strong>${rot.team_name}</strong>: <span class="code-chip" id="cp-rot-key">${rot.team_key}</span>`;
+                document.getElementById('cp-rot-key').onclick = () => copyText(rot.team_key, 'New Team Key copied');
+                showToast(`Rotated key for ${rot.team_name}`, 'success');
+              } catch (err) {
+                showToast(err.message, 'error');
+              }
+            };
+            admTeamsBody.appendChild(tr);
+          }
+        }
 
         const creds = await ApiClient.listAdminMatches(getAdminKey());
         const admBody = document.getElementById('admin-matches-tbody');
@@ -530,6 +623,54 @@ with httpx.Client(timeout=35.0) as client:
       }
     } catch (err) {
       console.error('Data refresh error:', err);
+    }
+  }
+
+  async function openTeamProfile(teamId) {
+    try {
+      const data = await ApiClient.getTeamProfile(teamId);
+      const panel = document.getElementById('team-profile-panel');
+      panel.classList.remove('hidden');
+      document.getElementById('team-profile-title').textContent = `${data.team.team_name} (${data.team.team_id})`;
+      const s = data.stats;
+      document.getElementById('team-profile-stats').textContent =
+        `Played: ${s.played} | W: ${s.wins} D: ${s.draws} L: ${s.losses} | Points: ${s.points} (${s.win_rate}%)`;
+
+      const tbody = document.getElementById('team-profile-tbody');
+      tbody.innerHTML = '';
+      const all = [
+        ...data.active_matches.map((m) => ({
+          match_id: m.match_id,
+          round: m.metadata && m.metadata.round ? m.metadata.round : '-',
+          opponent: m.white.team_id === teamId ? (m.black.name || 'Open') : (m.white.name || 'Open'),
+          result: `${m.status} (ply ${m.ply})`,
+        })),
+        ...data.completed_matches.map((r) => ({
+          match_id: r.match_id,
+          round: r.round || '-',
+          opponent: (r.white_team_id === teamId || r.white_name === data.team.team_name) ? r.black_name : r.white_name,
+          result: `${r.result} (${r.winner_name || r.termination || ''})`,
+        })),
+      ];
+
+      if (!all.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="color:var(--text-muted);text-align:center;">No matches played by this team yet.</td></tr>';
+      } else {
+        for (const row of all) {
+          const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
+          tr.innerHTML = `
+            <td class="mono">${row.match_id}</td>
+            <td>${row.round}</td>
+            <td>${row.opponent}</td>
+            <td>${row.result}</td>
+          `;
+          tr.onclick = () => navigateToMatch(row.match_id);
+          tbody.appendChild(tr);
+        }
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
     }
   }
 
@@ -836,6 +977,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   });
 
   document.getElementById('btn-header-signin').onclick = () => showTab('teams');
+  document.getElementById('btn-header-admin').onclick = () => showAdminView();
   document.getElementById('btn-header-signout').onclick = () => {
     setSavedTeam(null);
     showToast('Signed out', 'info');
@@ -959,6 +1101,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     const roundTag = document.getElementById('create-round').value.trim();
     const wTeam = document.getElementById('create-white-team').value || null;
     const bTeam = document.getElementById('create-black-team').value || null;
+    const firstMoveSec = parseInt(document.getElementById('create-first-move-sec').value, 10);
     const payload = {
       white_team_id: wTeam,
       black_team_id: bTeam,
@@ -971,6 +1114,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       increment_ms: Math.max(0, Math.round(inc * 1000)),
       untimed,
       clock_start_mode: document.getElementById('create-clock-mode').value,
+      first_move_timeout_ms: Number.isFinite(firstMoveSec) ? Math.max(0, firstMoveSec * 1000) : 150_000,
       auto_claim_draw: document.getElementById('create-auto-draw').checked,
       metadata: roundTag ? { round: roundTag } : null,
     };
@@ -991,6 +1135,44 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       if (res.black_passcode) document.getElementById('cp-b').onclick = () => copyText(res.black_passcode, 'Black passcode copied');
       document.getElementById('btn-open-created').onclick = () => navigateToMatch(res.match.match_id);
       showToast(`Created ${res.match.match_id}`, 'success');
+      refreshData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('admin-reg-toggle').addEventListener('change', async (e) => {
+    try {
+      await ApiClient.updateSettings({ registration_open: e.target.checked }, getAdminKey());
+      showToast(`Team registration ${e.target.checked ? 'opened' : 'closed'}`, 'success');
+    } catch (err) {
+      e.target.checked = !e.target.checked;
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('pairings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const teamIds = Array.from(document.querySelectorAll('#pairings-teams-list input:checked')).map((el) => el.value);
+    if (teamIds.length < 2) {
+      showToast('Select at least 2 teams', 'error');
+      return;
+    }
+    const untimed = document.getElementById('create-untimed').checked;
+    const mins = parseFloat(document.getElementById('create-mins').value) || 5;
+    const inc = parseFloat(document.getElementById('create-inc').value) || 0;
+    const firstMoveSec = parseInt(document.getElementById('create-first-move-sec').value, 10);
+    try {
+      const created = await ApiClient.createPairings({
+        team_ids: teamIds,
+        round_prefix: document.getElementById('pairings-round').value.trim() || 'Round 1',
+        initial_ms: Math.max(1000, Math.round(mins * 60_000)),
+        increment_ms: Math.max(0, Math.round(inc * 1000)),
+        untimed,
+        clock_start_mode: document.getElementById('create-clock-mode').value,
+        first_move_timeout_ms: Number.isFinite(firstMoveSec) ? Math.max(0, firstMoveSec * 1000) : 150_000,
+      }, getAdminKey());
+      showToast(`Created ${created.length} round-robin matches`, 'success');
       refreshData();
     } catch (err) {
       showToast(err.message, 'error');

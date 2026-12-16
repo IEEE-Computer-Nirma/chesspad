@@ -48,12 +48,46 @@ const ApiClient = {
     return this.request('/api/admin/matches', { headers });
   },
 
+  rotateTeamKey(teamId, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request(`/api/admin/teams/${encodeURIComponent(teamId)}/rotate-key`, {
+      method: 'POST',
+      headers,
+    });
+  },
+
+  createPairings(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/pairings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getSettings() {
+    return this.request('/api/admin/settings');
+  },
+
+  updateSettings(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/settings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  },
+
   lookupCode(code) {
     return this.request(`/api/lookup?code=${encodeURIComponent(code)}`);
   },
 
   listTeams() {
     return this.request('/api/teams');
+  },
+
+  getTeamProfile(teamId) {
+    return this.request(`/api/teams/${encodeURIComponent(teamId)}/matches`);
   },
 
   registerTeam(teamName) {
