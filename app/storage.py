@@ -113,6 +113,7 @@ class MatchStorage:
                 ("black_passcode", "TEXT"),
                 ("is_public_join", "INTEGER DEFAULT 0"),
                 ("deleted_at_iso", "TEXT"),
+                ("tiebreak_json", "TEXT"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
@@ -132,7 +133,10 @@ class MatchStorage:
         white_passcode: Optional[str] = None,
         black_passcode: Optional[str] = None,
         is_public_join: bool = False,
+        tiebreak_info: Optional[dict] = None,
     ) -> None:
+        termination_val = state.termination.value if hasattr(state.termination, "value") else state.termination
+        tiebreak_json = json.dumps(tiebreak_info) if tiebreak_info is not None else None
         with self._connect() as conn:
             conn.execute(
                 """
@@ -141,9 +145,9 @@ class MatchStorage:
                     white_name, black_name, white_team_id, black_team_id, white_type, black_type, white_joined, black_joined,
                     white_token, black_token, white_passcode, black_passcode, is_public_join, admin_token,
                     untimed, initial_ms, increment_ms, white_ms, black_ms,
-                    clock_start_mode, auto_claim_draw, draw_offered_by, metadata_json,
+                    clock_start_mode, auto_claim_draw, draw_offered_by, metadata_json, tiebreak_json,
                     created_at_iso, updated_at_iso
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(match_id) DO UPDATE SET
                     status=excluded.status,
                     result=excluded.result,
@@ -168,6 +172,7 @@ class MatchStorage:
                     white_ms=excluded.white_ms,
                     black_ms=excluded.black_ms,
                     draw_offered_by=excluded.draw_offered_by,
+                    tiebreak_json=excluded.tiebreak_json,
                     updated_at_iso=excluded.updated_at_iso
                 """,
                 (
@@ -175,7 +180,7 @@ class MatchStorage:
                     state.status.value,
                     state.result,
                     state.winner,
-                    state.termination.value if state.termination else None,
+                    termination_val,
                     state.turn,
                     state.ply,
                     state.fen,
@@ -203,6 +208,7 @@ class MatchStorage:
                     1 if state.auto_claim_draw else 0,
                     state.draw_offered_by,
                     json.dumps(state.metadata) if state.metadata is not None else None,
+                    tiebreak_json,
                     state.created_at_iso,
                     state.updated_at_iso,
                 ),
