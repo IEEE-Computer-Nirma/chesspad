@@ -493,16 +493,22 @@ with httpx.Client(timeout=35.0) as client:
       const resBody = document.getElementById('results-tbody');
       resBody.innerHTML = '';
       if (!results.length) {
-        resBody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">No results logged yet.</td></tr>';
+        resBody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No results logged yet.</td></tr>';
       } else {
         for (const r of results) {
           const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
+          tr.onclick = () => navigateToMatch(r.match_id);
           tr.innerHTML = `
-            <td class="mono"><a href="${ApiClient.baseUrl}/api/matches/${r.match_id}/pgn" target="_blank">${r.match_id}</a></td>
+            <td class="mono">${r.match_id}</td>
             <td>${r.round || '-'}</td>
             <td>${r.white_name} vs ${r.black_name}</td>
             <td><strong>${r.winner_name || r.result}</strong></td>
             <td>${r.result} (${r.termination || ''})</td>
+            <td>
+              <button type="button" class="btn btn-sm btn-primary" data-replay="${r.match_id}">Replay</button>
+              <a href="${ApiClient.baseUrl}/api/matches/${r.match_id}/pgn" target="_blank" class="btn btn-sm" onclick="event.stopPropagation()">PGN</a>
+            </td>
           `;
           resBody.appendChild(tr);
         }
