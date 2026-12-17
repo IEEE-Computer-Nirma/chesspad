@@ -173,6 +173,33 @@ const ApiClient = {
     });
   },
 
+  advanceKnockout(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/knockout/advance', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createRoundRobin(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/round-robin', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createSwiss(payload, adminKey = '') {
+    const headers = adminKey ? { 'X-Admin-Key': adminKey } : {};
+    return this.request('/api/admin/swiss', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  },
+
   submitMove(matchId, token, move, expectedPly = null) {
     const body = { move };
     if (expectedPly !== null) body.expected_ply = expectedPly;

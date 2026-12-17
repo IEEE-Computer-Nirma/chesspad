@@ -453,12 +453,26 @@
           <div>
             <div class="panel">
               <div class="panel-header">
-                <h2>Knockout Bracket Matchmaking</h2>
+                <h2>Tournament Matchmaking</h2>
               </div>
               <form id="admin-knockout-form">
+                <div class="form-group">
+                  <label>Tournament Format</label>
+                  <select id="ko-format">
+                    <option value="knockout">Knockout Bracket (Single Elimination)</option>
+                    <option value="advance">Advance Knockout Winners (Next Round)</option>
+                    <option value="round_robin">Round-Robin (All-Play-All)</option>
+                    <option value="swiss">Swiss Pairing (By Standings)</option>
+                  </select>
+                </div>
+
                 <div class="form-grid">
+                  <div class="form-group" id="ko-from-group" style="display:none;">
+                    <label>From Completed Round</label>
+                    <input id="ko-from-round" class="input" placeholder="e.g. Quarterfinal" />
+                  </div>
                   <div class="form-group">
-                    <label>Round Name</label>
+                    <label id="ko-round-label">Round Name / Prefix</label>
                     <input id="ko-round" class="input" value="Quarterfinal" required />
                   </div>
                   <div class="form-group">
@@ -469,15 +483,15 @@
                     </div>
                   </div>
                 </div>
-                <div class="form-group">
-                  <label>Select Teams for Knockout</label>
+                <div class="form-group" id="ko-teams-group">
+                  <label>Select Teams</label>
                   <div id="ko-teams-list" style="max-height:130px;overflow-y:auto;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;gap:4px;"></div>
                 </div>
-                <label class="checkbox-row">
+                <label class="checkbox-row" id="ko-shuffle-row">
                   <input id="ko-shuffle" type="checkbox" checked />
                   <span>Shuffle seeding</span>
                 </label>
-                <button type="submit" class="btn btn-primary" style="width:100%;">Generate Knockout Pairings</button>
+                <button type="submit" class="btn btn-primary" style="width:100%;">Generate Matchups</button>
               </form>
             </div>
 

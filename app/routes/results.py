@@ -13,12 +13,15 @@ from app.config import settings
 from app.engine import EngineError
 from app.models import (
     AdminMatchCredential,
+    AdvanceKnockoutRequest,
     KnockoutRequest,
     MatchResultLogEntry,
     RegisterTeamRequest,
     RegisterTeamResponse,
+    RoundRobinRequest,
     ScoringConfig,
     StandingEntry,
+    SwissRequest,
     TeamPublicInfo,
 )
 
@@ -147,6 +150,39 @@ async def create_knockout_round(
 ) -> dict:
     _check_admin(authorization, x_admin_key)
     return await request.app.state.manager.create_knockout_round(body)
+
+
+@router.post("/admin/knockout/advance", summary="Advance winners from a completed knockout round (Admin only)")
+async def advance_knockout_round(
+    request: Request,
+    body: AdvanceKnockoutRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.advance_knockout_round(body)
+
+
+@router.post("/admin/round-robin", summary="Generate full Round-Robin schedule (Admin only)")
+async def create_round_robin(
+    request: Request,
+    body: RoundRobinRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.create_round_robin(body)
+
+
+@router.post("/admin/swiss", summary="Generate Swiss pairings by current standings (Admin only)")
+async def create_swiss_round(
+    request: Request,
+    body: SwissRequest,
+    authorization: Optional[str] = Header(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+) -> dict:
+    _check_admin(authorization, x_admin_key)
+    return await request.app.state.manager.create_swiss_round(body)
 
 
 @router.get("/lookup", summary="Resolve a Match ID or memorable passcode")

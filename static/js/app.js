@@ -1284,25 +1284,69 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     }
   });
 
+  document.getElementById('ko-format').addEventListener('change', (e) => {
+    const fmt = e.target.value;
+    document.getElementById('ko-from-group').style.display = fmt === 'advance' ? 'flex' : 'none';
+    document.getElementById('ko-teams-group').style.display = fmt === 'advance' ? 'none' : 'flex';
+    document.getElementById('ko-shuffle-row').style.display = fmt === 'knockout' ? 'flex' : 'none';
+    document.getElementById('ko-round-label').textContent = fmt === 'round_robin' ? 'Round Prefix' : fmt === 'advance' ? 'Next Round Name' : 'Round Name';
+  });
+
   document.getElementById('admin-knockout-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const checked = Array.from(document.querySelectorAll('#ko-teams-list input:checked')).map((el) => el.value);
-    if (checked.length < 2) {
-      showToast('Select at least 2 teams for knockout', 'error');
-      return;
-    }
+    const fmt = document.getElementById('ko-format').value;
     const mins = parseFloat(document.getElementById('ko-mins').value) || 5;
     const inc = parseFloat(document.getElementById('ko-inc').value) || 0;
+    const initial_ms = Math.max(1000, Math.round(mins * 60_000));
+    const increment_ms = Math.max(0, Math.round(inc * 1000));
+    const roundVal = document.getElementById('ko-round').value.trim() || 'Round 1';
+
     try {
-      const res = await ApiClient.createKnockout({
-        team_ids: checked,
-        round_name: document.getElementById('ko-round').value.trim() || 'Knockout',
-        initial_ms: Math.max(1000, Math.round(mins * 60_000)),
-        increment_ms: Math.max(0, Math.round(inc * 1000)),
-        shuffle: document.getElementById('ko-shuffle').checked,
-      }, getAdminKey());
+      let res;
+      if (fmt === 'advance') {
+        const fromRound = document.getElementById('ko-from-round').value.trim();
+        if (!fromRound) {
+          showToast('Enter the completed round name to advance from', 'error');
+          return;
+        }
+        res = await ApiClient.advanceKnockout({
+          from_round: fromRound,
+          to_round: roundVal,
+          initial_ms,
+          increment_ms,
+        }, getAdminKey());
+      } else {
+        const checked = Array.from(document.querySelectorAll('#ko-teams-list input:checked')).map((el) => el.value);
+        if (checked.length < 2) {
+          showToast('Select at least 2 teams', 'error');
+          return;
+        }
+        if (fmt === 'knockout') {
+          res = await ApiClient.createKnockout({
+            team_ids: checked,
+            round_name: roundVal,
+            initial_ms,
+            increment_ms,
+            shuffle: document.getElementById('ko-shuffle').checked,
+          }, getAdminKey());
+        } else if (fmt === 'round_robin') {
+          res = await ApiClient.createRoundRobin({
+            team_ids: checked,
+            round_prefix: roundVal,
+            initial_ms,
+            increment_ms,
+          }, getAdminKey());
+        } else {
+          res = await ApiClient.createSwiss({
+            team_ids: checked,
+            round_name: roundVal,
+            initial_ms,
+            increment_ms,
+          }, getAdminKey());
+        }
+      }
       const byeMsg = res.bye_team_id ? ` (Bye: ${res.bye_team_id})` : '';
-      showToast(`Created ${res.matches_created.length} knockout matches${byeMsg}`, 'success');
+      showToast(`Created ${res.matches_created.length} matches${byeMsg}`, 'success');
       refreshData();
     } catch (err) {
       showToast(err.message, 'error');
