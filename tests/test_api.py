@@ -399,6 +399,7 @@ async def test_soft_delete_knockout_scoring_and_key_rotation(client: httpx.Async
     standings = (await client.get("/api/standings")).json()
     assert standings[0]["player_name"] == "Team One"
     assert standings[0]["points"] == 3.0
+    assert standings[0]["win_rate"] == 100.0
 
     # Soft delete match -> hidden from public, visible in admin, restorable
     await client.delete(f"/api/matches/{mid}")

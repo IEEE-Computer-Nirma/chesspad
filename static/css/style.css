@@ -762,3 +762,23 @@ details.panel[open] summary {
   max-width: 400px;
   margin: 40px auto;
 }
+
+.site-footer {
+  margin-top: 32px;
+  padding: 16px 20px 24px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.site-footer a {
+  color: var(--text-muted);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.site-footer a:hover {
+  color: var(--text-strong);
+  text-decoration: underline;
+}

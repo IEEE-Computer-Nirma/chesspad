@@ -645,7 +645,12 @@ class MatchManager:
         wins = draws = losses = 0
         points = 0.0
         for r in completed_matches:
-            is_white = (r.get("white_team_id") == team_id) or (r.get("white_name", "").lower() == team_name.lower())
+            if r.get("white_team_id") == team_id:
+                is_white = True
+            elif r.get("black_team_id") == team_id:
+                is_white = False
+            else:
+                is_white = r.get("white_name", "").lower() == team_name.lower()
             w = r.get("winner")
             if w == "draw":
                 draws += 1
@@ -669,7 +674,7 @@ class MatchManager:
                 "draws": draws,
                 "losses": losses,
                 "points": points,
-                "win_rate": round((points / played) * 100.0, 1) if played else 0.0,
+                "win_rate": round(((wins + 0.5 * draws) / played) * 100.0, 1) if played else 0.0,
             },
             "active_matches": active_matches,
             "completed_matches": completed_matches,
@@ -709,9 +714,9 @@ class MatchManager:
             )
             for s in completed
         ]
-        seen_ids = {e.match_id for e in entries}
+        known_ids = set(self.sessions.keys())
         for hist in self.historical_results:
-            if hist.match_id not in seen_ids:
+            if hist.match_id not in known_ids:
                 entries.append(hist)
         if round_filter:
             entries = [e for e in entries if e.round and e.round.lower() == round_filter.lower()]
@@ -720,46 +725,68 @@ class MatchManager:
 
     def get_standings(self, round_filter: Optional[str] = None) -> list[StandingEntry]:
         logs = self.get_results_log(round_filter=round_filter)
-        stats: dict[str, dict[str, float | int]] = {}
+        stats: dict[str, dict[str, float | int | str]] = {}
 
-        def _ensure(name: str) -> dict[str, float | int]:
-            if name not in stats:
-                stats[name] = {"played": 0, "wins": 0, "draws": 0, "losses": 0, "points": 0.0}
-            return stats[name]
+        def _identity(team_id: Optional[str], raw_name: str) -> tuple[str, str]:
+            if team_id and team_id in self.teams:
+                return f"team:{team_id}", self.teams[team_id]["team_name"]
+            cleaned = (raw_name or "").strip() or "Unknown"
+            return f"name:{cleaned.lower()}", cleaned
+
+        def _ensure(key: str, display_name: str) -> dict[str, float | int | str]:
+            if key not in stats:
+                stats[key] = {
+                    "display_name": display_name,
+                    "played": 0,
+                    "wins": 0,
+                    "draws": 0,
+                    "losses": 0,
+                    "points": 0.0,
+                }
+            return stats[key]
 
         for row in logs:
-            w = _ensure(row.white_name)
-            b = _ensure(row.black_name)
-            w["played"] += 1
-            b["played"] += 1
+            w_key, w_name = _identity(row.white_team_id, row.white_name)
+            b_key, b_name = _identity(row.black_team_id, row.black_name)
+            w = _ensure(w_key, w_name)
+            b = _ensure(b_key, b_name)
+            w["played"] = int(w["played"]) + 1
+            b["played"] = int(b["played"]) + 1
             if row.winner == "white":
-                w["wins"] += 1
-                w["points"] += self.scoring.win_points
-                b["losses"] += 1
-                b["points"] += self.scoring.loss_points
+                w["wins"] = int(w["wins"]) + 1
+                w["points"] = float(w["points"]) + self.scoring.win_points
+                b["losses"] = int(b["losses"]) + 1
+                b["points"] = float(b["points"]) + self.scoring.loss_points
             elif row.winner == "black":
-                b["wins"] += 1
-                b["points"] += self.scoring.win_points
-                w["losses"] += 1
-                w["points"] += self.scoring.loss_points
+                b["wins"] = int(b["wins"]) + 1
+                b["points"] = float(b["points"]) + self.scoring.win_points
+                w["losses"] = int(w["losses"]) + 1
+                w["points"] = float(w["points"]) + self.scoring.loss_points
             elif row.winner == "draw":
-                w["draws"] += 1
-                b["draws"] += 1
-                w["points"] += self.scoring.draw_points
-                b["points"] += self.scoring.draw_points
+                w["draws"] = int(w["draws"]) + 1
+                b["draws"] = int(b["draws"]) + 1
+                w["points"] = float(w["points"]) + self.scoring.draw_points
+                b["points"] = float(b["points"]) + self.scoring.draw_points
 
-        standings = [
-            StandingEntry(
-                player_name=name,
-                played=int(d["played"]),
-                wins=int(d["wins"]),
-                draws=int(d["draws"]),
-                losses=int(d["losses"]),
-                points=float(d["points"]),
-                win_rate=round((float(d["points"]) / int(d["played"])) * 100.0, 1) if d["played"] else 0.0,
+        standings = []
+        for d in stats.values():
+            played = int(d["played"])
+            wins = int(d["wins"])
+            draws = int(d["draws"])
+            losses = int(d["losses"])
+            points = round(float(d["points"]), 2)
+            win_rate = round(((wins + 0.5 * draws) / played) * 100.0, 1) if played else 0.0
+            standings.append(
+                StandingEntry(
+                    player_name=str(d["display_name"]),
+                    played=played,
+                    wins=wins,
+                    draws=draws,
+                    losses=losses,
+                    points=points,
+                    win_rate=win_rate,
+                )
             )
-            for name, d in stats.items()
-        ]
         standings.sort(key=lambda x: (-x.points, -x.wins, x.losses, x.player_name.lower()))
         return standings
 

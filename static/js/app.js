@@ -1052,7 +1052,8 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   });
 
   document.getElementById('btn-header-signin').onclick = () => showTab('teams');
-  document.getElementById('btn-header-admin').onclick = () => showAdminView();
+  const btnHeaderAdmin = document.getElementById('btn-header-admin');
+  if (btnHeaderAdmin) btnHeaderAdmin.onclick = () => showAdminView();
   document.getElementById('btn-header-signout').onclick = () => {
     setSavedTeam(null);
     showToast('Signed out', 'info');
@@ -1221,10 +1222,13 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     if (currentState) applyMatchState(currentState, false);
   };
 
-  document.getElementById('btn-sound').onclick = () => {
-    soundEnabled = !soundEnabled;
-    document.getElementById('btn-sound').textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
-  };
+  const btnSound = document.getElementById('btn-sound');
+  if (btnSound) {
+    btnSound.onclick = () => {
+      soundEnabled = !soundEnabled;
+      btnSound.textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
+    };
+  }
 
   document.getElementById('btn-copy-watch').onclick = () => {
     if (currentState) copyText(buildWatchUrl(currentState.match_id), 'URL copied');
