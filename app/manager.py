@@ -18,6 +18,7 @@ from app.engine import ChessEngine, EngineError
 from app.hf_sync import HFDatasetSync
 from app.models import (
     AdminMatchCredential,
+    AdvanceKnockoutRequest,
     CapturePoints,
     ClockStartMode,
     CreateMatchRequest,
@@ -32,9 +33,11 @@ from app.models import (
     MoveRecord,
     PlayerSlot,
     RegisterTeamResponse,
+    RoundRobinRequest,
     ScoringConfig,
     SeatType,
     StandingEntry,
+    SwissRequest,
     TeamPublicInfo,
     TerminationReason,
 )
@@ -809,11 +812,14 @@ class MatchManager:
             if include_deleted or not s.deleted_at_iso
         ]
 
-    async def create_knockout_round(self, req: KnockoutRequest) -> dict:
-        valid_ids = [tid for tid in req.team_ids if tid in self.teams and not self.teams[tid].get("deleted_at_iso")]
+    def _active_team_ids(self, team_ids: list[str]) -> list[str]:
+        valid_ids = [tid for tid in team_ids if tid in self.teams and not self.teams[tid].get("deleted_at_iso")]
         if len(valid_ids) < 2:
             raise EngineError("NOT_ENOUGH_TEAMS", "At least 2 active registered teams are required.", status_code=400)
-        ordered = list(valid_ids)
+        return valid_ids
+
+    async def create_knockout_round(self, req: KnockoutRequest) -> dict:
+        ordered = self._active_team_ids(req.team_ids)
         if req.shuffle:
             secrets.SystemRandom().shuffle(ordered)
 
@@ -829,6 +835,154 @@ class MatchManager:
                     untimed=req.untimed,
                     clock_start_mode=req.clock_start_mode,
                     metadata={"round": req.round_name, "format": "knockout"},
+                )
+            )
+            created.append(res.match.match_id)
+
+        return {
+            "round_name": req.round_name,
+            "matches_created": created,
+            "bye_team_id": bye_team_id,
+        }
+
+    async def advance_knockout_round(self, req: AdvanceKnockoutRequest) -> dict:
+        round_sessions = [
+            s
+            for s in self.sessions.values()
+            if not s.is_tiebreak
+            and not s.deleted_at_iso
+            and (s.metadata or {}).get("round") == req.from_round
+        ]
+        if not round_sessions:
+            raise EngineError("NOT_FOUND", f"No matches found for round '{req.from_round}'.", status_code=404)
+
+        unfinished = [s.match_id for s in round_sessions if s.status not in (MatchStatus.COMPLETED, MatchStatus.ABORTED)]
+        if unfinished:
+            raise EngineError(
+                "ROUND_INCOMPLETE",
+                f"Round '{req.from_round}' still has unfinished matches: {', '.join(unfinished)}.",
+                status_code=409,
+            )
+
+        winners: list[str] = []
+        for s in round_sessions:
+            if s.status != MatchStatus.COMPLETED:
+                continue
+            if s.winner == "white" and s.white_team_id:
+                winners.append(s.white_team_id)
+            elif s.winner == "black" and s.black_team_id:
+                winners.append(s.black_team_id)
+
+        active_winners = self._active_team_ids(winners)
+        bye_team_id = active_winners.pop() if len(active_winners) % 2 == 1 else None
+        created = []
+        for i in range(0, len(active_winners), 2):
+            res = await self.create_match(
+                CreateMatchRequest(
+                    white_team_id=active_winners[i],
+                    black_team_id=active_winners[i + 1],
+                    initial_ms=req.initial_ms,
+                    increment_ms=req.increment_ms,
+                    untimed=req.untimed,
+                    clock_start_mode=req.clock_start_mode,
+                    metadata={"round": req.to_round, "format": "knockout", "from_round": req.from_round},
+                )
+            )
+            created.append(res.match.match_id)
+
+        return {
+            "round_name": req.to_round,
+            "matches_created": created,
+            "bye_team_id": bye_team_id,
+        }
+
+    async def create_round_robin(self, req: RoundRobinRequest) -> dict:
+        rotation: list[Optional[str]] = list(self._active_team_ids(req.team_ids))
+        if len(rotation) % 2 == 1:
+            rotation.append(None)
+
+        n = len(rotation)
+        created = []
+        for round_idx in range(n - 1):
+            round_label = f"{req.round_prefix} R{round_idx + 1}"
+            for i in range(n // 2):
+                t1 = rotation[i]
+                t2 = rotation[n - 1 - i]
+                if t1 is None or t2 is None:
+                    continue
+                white_id, black_id = (t1, t2) if (round_idx + i) % 2 == 0 else (t2, t1)
+                res = await self.create_match(
+                    CreateMatchRequest(
+                        white_team_id=white_id,
+                        black_team_id=black_id,
+                        initial_ms=req.initial_ms,
+                        increment_ms=req.increment_ms,
+                        untimed=req.untimed,
+                        clock_start_mode=req.clock_start_mode,
+                        metadata={"round": round_label, "format": "round_robin"},
+                    )
+                )
+                created.append(res.match.match_id)
+            rotation = [rotation[0], rotation[-1], *rotation[1:-1]]
+
+        return {
+            "round_prefix": req.round_prefix,
+            "matches_created": created,
+            "bye_team_id": None,
+        }
+
+    async def create_swiss_round(self, req: SwissRequest) -> dict:
+        valid_ids = self._active_team_ids(req.team_ids)
+        points_by_team: dict[str, float] = {tid: 0.0 for tid in valid_ids}
+        played_against: dict[str, set[str]] = {tid: set() for tid in valid_ids}
+
+        for s in self.sessions.values():
+            if s.is_tiebreak or s.deleted_at_iso:
+                continue
+            w_id, b_id = s.white_team_id, s.black_team_id
+            if w_id in played_against and b_id in played_against:
+                played_against[w_id].add(b_id)
+                played_against[b_id].add(w_id)
+            if s.status == MatchStatus.COMPLETED:
+                if s.winner == "white":
+                    if w_id in points_by_team:
+                        points_by_team[w_id] += self.scoring.win_points
+                    if b_id in points_by_team:
+                        points_by_team[b_id] += self.scoring.loss_points
+                elif s.winner == "black":
+                    if b_id in points_by_team:
+                        points_by_team[b_id] += self.scoring.win_points
+                    if w_id in points_by_team:
+                        points_by_team[w_id] += self.scoring.loss_points
+                elif s.winner == "draw":
+                    if w_id in points_by_team:
+                        points_by_team[w_id] += self.scoring.draw_points
+                    if b_id in points_by_team:
+                        points_by_team[b_id] += self.scoring.draw_points
+
+        ordered = sorted(valid_ids, key=lambda tid: -points_by_team[tid])
+        bye_team_id = ordered.pop() if len(ordered) % 2 == 1 else None
+
+        unpaired = list(ordered)
+        pairs: list[tuple[str, str]] = []
+        while len(unpaired) >= 2:
+            first = unpaired.pop(0)
+            opp_idx = next((idx for idx, cand in enumerate(unpaired) if cand not in played_against[first]), 0)
+            second = unpaired.pop(opp_idx)
+            pairs.append((first, second))
+
+        created = []
+        for idx, (white_id, black_id) in enumerate(pairs):
+            w_id, b_id = (white_id, black_id) if idx % 2 == 0 else (black_id, white_id)
+            res = await self.create_match(
+                CreateMatchRequest(
+                    white_team_id=w_id,
+                    black_team_id=b_id,
+                    initial_ms=req.initial_ms,
+                    increment_ms=req.increment_ms,
+                    untimed=req.untimed,
+                    clock_start_mode=req.clock_start_mode,
+                    metadata={"round": req.round_name, "format": "swiss"},
                 )
             )
             created.append(res.match.match_id)

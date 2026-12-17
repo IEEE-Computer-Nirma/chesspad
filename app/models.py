@@ -77,6 +77,33 @@ class KnockoutRequest(BaseModel):
     clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE)
 
 
+class AdvanceKnockoutRequest(BaseModel):
+    from_round: str = Field(..., min_length=1, max_length=40)
+    to_round: str = Field(default="Round 2", min_length=1, max_length=40)
+    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000)
+    increment_ms: int = Field(default=0, ge=0, le=300_000)
+    untimed: bool = Field(default=False)
+    clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE)
+
+
+class RoundRobinRequest(BaseModel):
+    team_ids: list[str] = Field(..., min_length=2)
+    round_prefix: str = Field(default="RR", min_length=1, max_length=30)
+    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000)
+    increment_ms: int = Field(default=0, ge=0, le=300_000)
+    untimed: bool = Field(default=False)
+    clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE)
+
+
+class SwissRequest(BaseModel):
+    team_ids: list[str] = Field(..., min_length=2)
+    round_name: str = Field(default="Swiss R1", min_length=1, max_length=40)
+    initial_ms: int = Field(default=300_000, ge=1_000, le=86_400_000)
+    increment_ms: int = Field(default=0, ge=0, le=300_000)
+    untimed: bool = Field(default=False)
+    clock_start_mode: ClockStartMode = Field(default=ClockStartMode.FIRST_MOVE)
+
+
 class TeamPublicInfo(BaseModel):
     team_id: str
     team_name: str
