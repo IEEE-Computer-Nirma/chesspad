@@ -8,9 +8,8 @@ import json
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
-import chess
 from fastapi import WebSocket
 
 from app.clock import ChessClock
@@ -19,6 +18,7 @@ from app.engine import ChessEngine, EngineError
 from app.hf_sync import HFDatasetSync
 from app.models import (
     AdminMatchCredential,
+    CapturePoints,
     ClockStartMode,
     CreateMatchRequest,
     CreateMatchResponse,
@@ -71,6 +71,30 @@ def _new_passcode(side: Literal["white", "black"]) -> str:
     return f"{prefix}-{word}-{num}"
 
 
+_BLITZ_TIEBREAK_INITIAL_MS = 60_000
+_BLITZ_TIEBREAK_INCREMENT_MS = 0
+
+
+def _termination_value(termination: Optional[Union[TerminationReason, str]]) -> Optional[str]:
+    if termination is None:
+        return None
+    return termination.value if hasattr(termination, "value") else str(termination)
+
+
+def _parse_termination(raw: Optional[str]) -> Optional[Union[TerminationReason, str]]:
+    if not raw:
+        return None
+    try:
+        return TerminationReason(raw)
+    except ValueError:
+        return raw
+
+
+def _blitz_termination(reason: TerminationReason) -> Union[TerminationReason, str]:
+    raw = f"blitz_tiebreak_{reason.value}"
+    return _parse_termination(raw) or raw
+
+
 class MatchSession:
     """Thread/async-safe state container for a single chess match."""
 
@@ -99,13 +123,18 @@ class MatchSession:
         status: MatchStatus,
         result: Literal["1-0", "0-1", "1/2-1/2", "*"] = "*",
         winner: Optional[Literal["white", "black", "draw"]] = None,
-        termination: Optional[TerminationReason] = None,
+        termination: Optional[Union[TerminationReason, str]] = None,
         draw_offered_by: Optional[Literal["white", "black"]] = None,
         moves: Optional[list[MoveRecord]] = None,
         created_at_iso: Optional[str] = None,
         updated_at_iso: Optional[str] = None,
         deleted_at_iso: Optional[str] = None,
         metadata: Optional[dict] = None,
+        tiebreak_match_id: Optional[str] = None,
+        parent_match_id: Optional[str] = None,
+        tiebreak_round: int = 0,
+        tiebreak_color_map: Optional[dict[str, Literal["white", "black"]]] = None,
+        outcome_ply: Optional[int] = None,
     ) -> None:
         self.match_id = match_id
         self.engine = engine
@@ -136,6 +165,11 @@ class MatchSession:
         self.updated_at_iso = updated_at_iso or self.created_at_iso
         self.deleted_at_iso = deleted_at_iso
         self.metadata = metadata
+        self.tiebreak_match_id = tiebreak_match_id
+        self.parent_match_id = parent_match_id
+        self.tiebreak_round = tiebreak_round
+        self.tiebreak_color_map: Optional[dict[str, Literal["white", "black"]]] = tiebreak_color_map
+        self.outcome_ply = outcome_ply
 
         self.lock = asyncio.Lock()
         self.condition = asyncio.Condition()
@@ -169,9 +203,22 @@ class MatchSession:
             return False
         return secrets.compare_digest(token, self.admin_token)
 
+    @property
+    def is_tiebreak(self) -> bool:
+        return self.parent_match_id is not None
+
+    @property
+    def capture_points(self) -> CapturePoints:
+        return CapturePoints(
+            white=self.engine.white_capture_points,
+            black=self.engine.black_capture_points,
+        )
+
     def to_state_response(self, include_moves: bool = True) -> MatchStateResponse:
         clock_snap = self.clock.snapshot()
         is_finished = self.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED)
+        board_locked = is_finished or (self.tiebreak_match_id is not None and not self.is_tiebreak)
+        effective_ply = self.outcome_ply if (self.outcome_ply is not None and is_finished) else self.engine.ply
         return MatchStateResponse(
             match_id=self.match_id,
             status=self.status,
@@ -179,14 +226,14 @@ class MatchSession:
             winner=self.winner,
             termination=self.termination,
             turn=self.engine.turn,
-            ply=self.engine.ply,
+            ply=effective_ply,
             fullmove_number=self.engine.fullmove_number,
             fen=self.engine.board.fen(),
             start_fen=self.engine.start_fen,
             in_check=self.engine.board.is_check(),
             is_checkmate=self.engine.board.is_checkmate(),
             is_stalemate=self.engine.board.is_stalemate(),
-            can_claim_draw=self.engine.can_claim_draw() and not is_finished,
+            can_claim_draw=self.engine.can_claim_draw() and not board_locked,
             draw_offered_by=self.draw_offered_by,
             clock_start_mode=self.clock_start_mode,
             auto_claim_draw=self.auto_claim_draw,
@@ -206,13 +253,16 @@ class MatchSession:
             ),
             clock=clock_snap,
             board_ascii=self.engine.board_ascii(),
-            legal_moves_uci=[] if is_finished else self.engine.legal_moves_uci(),
-            legal_moves_san=[] if is_finished else self.engine.legal_moves_san(),
+            capture_points=self.capture_points,
+            legal_moves_uci=[] if board_locked else self.engine.legal_moves_uci(),
+            legal_moves_san=[] if board_locked else self.engine.legal_moves_san(),
             last_move=self.moves[-1] if self.moves else None,
             moves=list(self.moves) if include_moves else [],
             created_at_iso=self.created_at_iso,
             updated_at_iso=self.updated_at_iso,
             metadata=self.metadata,
+            tiebreak_match_id=self.tiebreak_match_id,
+            parent_match_id=self.parent_match_id,
         )
 
     def _resolve_winner_name(self) -> Optional[str]:
@@ -226,6 +276,8 @@ class MatchSession:
 
     def to_summary_response(self) -> MatchSummaryResponse:
         clock_snap = self.clock.snapshot()
+        is_finished = self.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED)
+        effective_ply = self.outcome_ply if (self.outcome_ply is not None and is_finished) else self.engine.ply
         return MatchSummaryResponse(
             match_id=self.match_id,
             status=self.status,
@@ -234,7 +286,7 @@ class MatchSession:
             winner_name=self._resolve_winner_name(),
             termination=self.termination,
             turn=self.engine.turn,
-            ply=self.engine.ply,
+            ply=effective_ply,
             white=PlayerSlot(
                 team_id=self.white_team_id,
                 name=self.white_name,
@@ -254,9 +306,12 @@ class MatchSession:
             increment_ms=clock_snap.increment_ms,
             white_ms=clock_snap.white_ms,
             black_ms=clock_snap.black_ms,
+            capture_points=self.capture_points,
             created_at_iso=self.created_at_iso,
             updated_at_iso=self.updated_at_iso,
             metadata=self.metadata,
+            tiebreak_match_id=self.tiebreak_match_id,
+            parent_match_id=self.parent_match_id,
         )
 
 
@@ -422,8 +477,12 @@ class MatchManager:
             try:
                 engine = ChessEngine(start_fen=row["start_fen"])
                 moves: list[MoveRecord] = []
+                seen_plies: set[int] = set()
                 for mv in row["moves"]:
-                    engine.board.push(chess.Move.from_uci(mv["uci"]))
+                    if mv["ply"] in seen_plies:
+                        continue
+                    seen_plies.add(mv["ply"])
+                    engine.replay_uci_move(mv["uci"])
                     moves.append(
                         MoveRecord(
                             ply=mv["ply"],
@@ -445,6 +504,13 @@ class MatchManager:
                 clock.white_ms = row["white_ms"]
                 clock.black_ms = row["black_ms"]
 
+                tiebreak_raw = row.get("tiebreak_json")
+                tiebreak_data = json.loads(tiebreak_raw) if tiebreak_raw else {}
+                loaded_status = MatchStatus(row["status"])
+                outcome_ply = tiebreak_data.get("outcome_ply")
+                if outcome_ply is None and loaded_status == MatchStatus.COMPLETED:
+                    outcome_ply = row["ply"]
+
                 session = MatchSession(
                     match_id=row["match_id"],
                     engine=engine,
@@ -465,16 +531,21 @@ class MatchManager:
                     black_passcode=row.get("black_passcode"),
                     is_public_join=bool(row.get("is_public_join", 0)),
                     admin_token=row["admin_token"],
-                    status=MatchStatus(row["status"]),
+                    status=loaded_status,
                     result=row["result"] or "*",
                     winner=row["winner"],
-                    termination=TerminationReason(row["termination"]) if row["termination"] else None,
+                    termination=_parse_termination(row["termination"]),
                     draw_offered_by=row["draw_offered_by"],
                     moves=moves,
                     created_at_iso=row["created_at_iso"],
                     updated_at_iso=row["updated_at_iso"],
                     deleted_at_iso=row.get("deleted_at_iso"),
                     metadata=json.loads(row["metadata_json"]) if row["metadata_json"] else None,
+                    tiebreak_match_id=tiebreak_data.get("tiebreak_match_id"),
+                    parent_match_id=tiebreak_data.get("parent_match_id"),
+                    tiebreak_round=int(tiebreak_data.get("tiebreak_round") or 0),
+                    tiebreak_color_map=tiebreak_data.get("tiebreak_color_map"),
+                    outcome_ply=outcome_ply,
                 )
                 self.sessions[session.match_id] = session
             except Exception:
@@ -609,7 +680,14 @@ class MatchManager:
         return [s.to_summary_response() for s in items[:limit]]
 
     def get_results_log(self, round_filter: Optional[str] = None) -> list[MatchResultLogEntry]:
-        completed = [s for s in self.sessions.values() if not s.deleted_at_iso and s.status == MatchStatus.COMPLETED]
+        completed = [
+            s
+            for s in self.sessions.values()
+            if not s.deleted_at_iso
+            and not s.is_tiebreak
+            and s.status == MatchStatus.COMPLETED
+            and s.winner in ("white", "black")
+        ]
         entries = [
             MatchResultLogEntry(
                 match_id=s.match_id,
@@ -621,8 +699,8 @@ class MatchManager:
                 winner=s.winner,
                 winner_name=s._resolve_winner_name(),
                 result=s.result or "*",
-                termination=s.termination.value if s.termination else None,
-                ply=s.engine.ply,
+                termination=_termination_value(s.termination),
+                ply=s.outcome_ply if s.outcome_ply is not None else s.engine.ply,
                 created_at_iso=s.created_at_iso,
                 updated_at_iso=s.updated_at_iso,
             )
@@ -683,6 +761,21 @@ class MatchManager:
         return standings
 
     def _persist(self, session: MatchSession) -> None:
+        tiebreak_info = None
+        if (
+            session.tiebreak_match_id is not None
+            or session.parent_match_id is not None
+            or session.tiebreak_round
+            or session.tiebreak_color_map is not None
+            or session.outcome_ply is not None
+        ):
+            tiebreak_info = {
+                "tiebreak_match_id": session.tiebreak_match_id,
+                "parent_match_id": session.parent_match_id,
+                "tiebreak_round": session.tiebreak_round,
+                "tiebreak_color_map": session.tiebreak_color_map,
+                "outcome_ply": session.outcome_ply,
+            }
         self.storage.save_match(
             session.to_state_response(include_moves=False),
             admin_token=session.admin_token,
@@ -691,6 +784,7 @@ class MatchManager:
             white_passcode=session.white_passcode,
             black_passcode=session.black_passcode,
             is_public_join=session.is_public_join,
+            tiebreak_info=tiebreak_info,
         )
 
     def list_admin_credentials(self, include_deleted: bool = True) -> list[AdminMatchCredential]:
@@ -750,6 +844,8 @@ class MatchManager:
         if cleaned in self.sessions:
             return {"type": "match", "match_id": cleaned, "side": None}
         for s in self.sessions.values():
+            if s.is_tiebreak:
+                continue
             if s.white_passcode and secrets.compare_digest(cleaned, s.white_passcode):
                 return {"type": "passcode", "match_id": s.match_id, "side": "white"}
             if s.black_passcode and secrets.compare_digest(cleaned, s.black_passcode):
@@ -793,6 +889,8 @@ class MatchManager:
             return
 
         async def _watchdog() -> None:
+            parent_to_notify: Optional[MatchSession] = None
+            new_blitz: Optional[MatchSession] = None
             try:
                 await asyncio.sleep(rem_sec + 0.015)
                 async with session.lock:
@@ -803,8 +901,8 @@ class MatchManager:
                         # Clock might have been rescheduled; re-arm if still running
                         self._schedule_timeout(session)
                         return
-                    self._apply_timeout_locked(session, flagged_side)
-                await self._notify(session, "game_over", {"reason": session.termination.value if session.termination else "timeout"})
+                    parent_to_notify, new_blitz = self._apply_timeout_locked(session, flagged_side)
+                await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
             except asyncio.CancelledError:
                 return
 
@@ -816,7 +914,7 @@ class MatchManager:
         return session.resolve_side(token, team_id_lookup=team_id)
 
     def _schedule_hf_upload(self, session: MatchSession) -> None:
-        if not self.hf_sync.enabled or session.status != MatchStatus.COMPLETED:
+        if session.is_tiebreak or not self.hf_sync.enabled or session.status != MatchStatus.COMPLETED:
             return
         state_dict = session.to_state_response(include_moves=True).model_dump()
         tc = "-" if session.clock.untimed else f"{session.clock.initial_ms // 1000}+{session.clock.increment_ms // 1000}"
@@ -841,7 +939,210 @@ class MatchManager:
             )
         )
 
-    def _apply_timeout_locked(self, session: MatchSession, flagged_side: Literal["white", "black"]) -> None:
+    async def _notify_resolution(
+        self,
+        session: MatchSession,
+        parent_session: Optional[MatchSession],
+        new_blitz: Optional[MatchSession],
+        *,
+        fallback_reason: str = "timeout",
+        extra: Optional[dict[str, Any]] = None,
+    ) -> None:
+        if session.status == MatchStatus.COMPLETED:
+            payload = dict(extra or {})
+            payload.setdefault("reason", _termination_value(session.termination) or fallback_reason)
+            await self._notify(session, "game_over", payload)
+        elif new_blitz is not None:
+            payload = dict(extra or {})
+            payload["tiebreak_match_id"] = new_blitz.match_id
+            await self._notify(session, "tiebreak_started", payload)
+        await self._notify_tiebreak_updates(parent_session, new_blitz)
+
+    async def _notify_tiebreak_updates(
+        self,
+        parent_session: Optional[MatchSession],
+        new_blitz: Optional[MatchSession],
+    ) -> None:
+        if parent_session is None:
+            return
+        if parent_session.status == MatchStatus.COMPLETED:
+            await self._notify(
+                parent_session,
+                "game_over",
+                {"reason": _termination_value(parent_session.termination)},
+            )
+        elif new_blitz is not None:
+            await self._notify(
+                parent_session,
+                "tiebreak_started",
+                {"tiebreak_match_id": new_blitz.match_id},
+            )
+
+    def _create_blitz_tiebreak_locked(self, main_session: MatchSession, tiebreak_round: int) -> MatchSession:
+        match_id = f"m_{secrets.token_hex(4)}"
+        while match_id in self.sessions:
+            match_id = f"m_{secrets.token_hex(4)}"
+
+        swap_colors = tiebreak_round % 2 == 0
+        if swap_colors:
+            color_map: dict[str, Literal["white", "black"]] = {"white": "black", "black": "white"}
+            w_name, b_name = main_session.black_name, main_session.white_name
+            w_team, b_team = main_session.black_team_id, main_session.white_team_id
+            w_type, b_type = main_session.black_type, main_session.white_type
+            w_joined, b_joined = main_session.black_joined, main_session.white_joined
+            w_tok, b_tok = main_session.black_token, main_session.white_token
+            w_pass, b_pass = main_session.black_passcode, main_session.white_passcode
+        else:
+            color_map = {"white": "white", "black": "black"}
+            w_name, b_name = main_session.white_name, main_session.black_name
+            w_team, b_team = main_session.white_team_id, main_session.black_team_id
+            w_type, b_type = main_session.white_type, main_session.black_type
+            w_joined, b_joined = main_session.white_joined, main_session.black_joined
+            w_tok, b_tok = main_session.white_token, main_session.black_token
+            w_pass, b_pass = main_session.white_passcode, main_session.black_passcode
+
+        blitz_session = MatchSession(
+            match_id=match_id,
+            engine=ChessEngine(),
+            clock=ChessClock(
+                initial_ms=_BLITZ_TIEBREAK_INITIAL_MS,
+                increment_ms=_BLITZ_TIEBREAK_INCREMENT_MS,
+                untimed=False,
+            ),
+            clock_start_mode=main_session.clock_start_mode,
+            auto_claim_draw=main_session.auto_claim_draw,
+            white_name=w_name,
+            black_name=b_name,
+            white_team_id=w_team,
+            black_team_id=b_team,
+            white_type=w_type,
+            black_type=b_type,
+            white_joined=w_joined,
+            black_joined=b_joined,
+            white_token=w_tok,
+            black_token=b_tok,
+            white_passcode=w_pass,
+            black_passcode=b_pass,
+            is_public_join=main_session.is_public_join,
+            admin_token=main_session.admin_token,
+            status=MatchStatus.ACTIVE if (w_joined and b_joined) else MatchStatus.WAITING,
+            metadata=dict(main_session.metadata) if main_session.metadata else None,
+            parent_match_id=main_session.match_id,
+            tiebreak_round=tiebreak_round,
+            tiebreak_color_map=color_map,
+        )
+        self.sessions[match_id] = blitz_session
+        if blitz_session.status == MatchStatus.ACTIVE and blitz_session.clock_start_mode == ClockStartMode.BOTH_JOINED:
+            blitz_session.clock.start(blitz_session.engine.turn)
+            self._schedule_timeout(blitz_session)
+        return blitz_session
+
+    def _finalize_decisive_locked(
+        self,
+        session: MatchSession,
+        winner: Literal["white", "black"],
+        termination: TerminationReason,
+    ) -> Optional[MatchSession]:
+        session.status = MatchStatus.COMPLETED
+        session.winner = winner
+        session.result = "1-0" if winner == "white" else "0-1"
+        session.termination = termination
+        session.outcome_ply = session.engine.ply
+        session.draw_offered_by = None
+        session.clock.stop()
+        self._cancel_timeout(session)
+        session.updated_at_iso = utc_now_iso()
+        self._persist(session)
+
+        if not session.is_tiebreak:
+            self._schedule_hf_upload(session)
+            return None
+
+        main_session = self.sessions.get(session.parent_match_id or "")
+        if main_session is None:
+            return None
+
+        main_winner: Literal["white", "black"] = (session.tiebreak_color_map or {}).get(winner, winner)
+        main_session.status = MatchStatus.COMPLETED
+        main_session.winner = main_winner
+        main_session.result = "1-0" if main_winner == "white" else "0-1"
+        main_session.termination = _blitz_termination(termination)
+        main_session.outcome_ply = session.engine.ply
+        main_session.tiebreak_match_id = session.match_id
+        main_session.draw_offered_by = None
+        main_session.clock.stop()
+        self._cancel_timeout(main_session)
+        main_session.updated_at_iso = utc_now_iso()
+        self._persist(main_session)
+        self._schedule_hf_upload(main_session)
+        return main_session
+
+    def _resolve_draw_locked(
+        self,
+        session: MatchSession,
+        draw_reason: TerminationReason,
+    ) -> tuple[Optional[MatchSession], Optional[MatchSession]]:
+        session.draw_offered_by = None
+        session.clock.stop()
+        self._cancel_timeout(session)
+        now = utc_now_iso()
+        session.updated_at_iso = now
+
+        if not session.is_tiebreak:
+            w_cp = session.engine.white_capture_points
+            b_cp = session.engine.black_capture_points
+            if w_cp != b_cp:
+                winner: Literal["white", "black"] = "white" if w_cp > b_cp else "black"
+                session.status = MatchStatus.COMPLETED
+                session.winner = winner
+                session.result = "1-0" if winner == "white" else "0-1"
+                session.termination = TerminationReason.CAPTURE_POINTS
+                session.outcome_ply = session.engine.ply
+                self._persist(session)
+                self._schedule_hf_upload(session)
+                return None, None
+
+            blitz = self._create_blitz_tiebreak_locked(session, tiebreak_round=1)
+            session.tiebreak_match_id = blitz.match_id
+            self._persist(session)
+            self._persist(blitz)
+            return None, blitz
+
+        session.status = MatchStatus.COMPLETED
+        session.winner = "draw"
+        session.result = "1/2-1/2"
+        session.termination = draw_reason
+        session.outcome_ply = session.engine.ply
+        self._persist(session)
+
+        main_session = self.sessions.get(session.parent_match_id or "")
+        if main_session is None:
+            return None, None
+
+        next_blitz = self._create_blitz_tiebreak_locked(main_session, tiebreak_round=session.tiebreak_round + 1)
+        main_session.tiebreak_match_id = next_blitz.match_id
+        main_session.updated_at_iso = now
+        self._persist(main_session)
+        self._persist(next_blitz)
+        return main_session, next_blitz
+
+    def _ensure_playable_locked(self, session: MatchSession, waiting_msg: str, finished_msg: str) -> None:
+        if session.status == MatchStatus.WAITING:
+            raise EngineError("MATCH_NOT_STARTED", waiting_msg, status_code=409)
+        if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
+            raise EngineError("GAME_OVER", finished_msg, status_code=409)
+        if session.tiebreak_match_id and not session.is_tiebreak:
+            raise EngineError(
+                "GAME_OVER",
+                f"Main game already ended in a draw; play active tiebreak match '{session.tiebreak_match_id}'.",
+                status_code=409,
+            )
+
+    def _apply_timeout_locked(
+        self,
+        session: MatchSession,
+        flagged_side: Literal["white", "black"],
+    ) -> tuple[Optional[MatchSession], Optional[MatchSession]]:
         session.clock.stop()
         if flagged_side == "white":
             session.clock.white_ms = 0
@@ -850,29 +1151,20 @@ class MatchManager:
 
         opponent: Literal["white", "black"] = "black" if flagged_side == "white" else "white"
         if session.engine.has_insufficient_material_for(opponent):
-            session.winner = "draw"
-            session.result = "1/2-1/2"
-            session.termination = TerminationReason.TIMEOUT_INSUFFICIENT_MATERIAL
-        else:
-            session.winner = opponent
-            session.result = "1-0" if opponent == "white" else "0-1"
-            session.termination = TerminationReason.TIMEOUT
+            return self._resolve_draw_locked(session, TerminationReason.TIMEOUT_INSUFFICIENT_MATERIAL)
+        parent_to_notify = self._finalize_decisive_locked(session, opponent, TerminationReason.TIMEOUT)
+        return parent_to_notify, None
 
-        session.status = MatchStatus.COMPLETED
-        session.draw_offered_by = None
-        session.updated_at_iso = utc_now_iso()
-        self._cancel_timeout(session)
-        self._persist(session)
-        self._schedule_hf_upload(session)
-
-    def _check_live_flag_locked(self, session: MatchSession) -> bool:
-        if session.status != MatchStatus.ACTIVE:
-            return False
+    def _check_live_flag_locked(
+        self, session: MatchSession
+    ) -> tuple[bool, Optional[MatchSession], Optional[MatchSession]]:
+        if session.status != MatchStatus.ACTIVE or (session.tiebreak_match_id and not session.is_tiebreak):
+            return False, None, None
         flagged = session.clock.is_flagged()
         if flagged is not None:
-            self._apply_timeout_locked(session, flagged)
-            return True
-        return False
+            parent_to_notify, new_blitz = self._apply_timeout_locked(session, flagged)
+            return True, parent_to_notify, new_blitz
+        return False, None, None
 
     async def create_match(self, req: CreateMatchRequest) -> CreateMatchResponse:
         engine = ChessEngine(start_fen=req.start_fen)
@@ -1064,6 +1356,17 @@ class MatchManager:
             player_token=token,
         )
 
+    async def _sync_active_tiebreak_flag(self, session: MatchSession) -> None:
+        if session.is_tiebreak or session.status != MatchStatus.ACTIVE or not session.tiebreak_match_id:
+            return
+        tb = self.sessions.get(session.tiebreak_match_id)
+        if not tb or tb.status != MatchStatus.ACTIVE:
+            return
+        async with tb.lock:
+            tb_timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(tb)
+        if tb_timed_out:
+            await self._notify_resolution(tb, parent_to_notify, new_blitz, fallback_reason="timeout")
+
     async def get_state(self, match_id: str, include_moves: bool = True) -> MatchStateResponse:
         session = self.sessions.get(match_id)
         if not session:
@@ -1073,21 +1376,30 @@ class MatchManager:
                 if isinstance(raw, dict):
                     return MatchStateResponse(**raw)
             raise EngineError("MATCH_NOT_FOUND", f"Match '{match_id}' not found.", status_code=404)
+        await self._sync_active_tiebreak_flag(session)
         async with session.lock:
-            timed_out = self._check_live_flag_locked(session)
+            timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
             state = session.to_state_response(include_moves=include_moves)
         if timed_out:
-            await self._notify(session, "game_over", {"reason": "timeout"})
+            await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
         return state
 
     async def wait_for_update(self, match_id: str, since_ply: int, timeout: float) -> MatchStateResponse:
         session = self.get_session(match_id)
         clamped_timeout = max(0.5, min(timeout, settings.max_long_poll_timeout))
 
+        await self._sync_active_tiebreak_flag(session)
         async with session.lock:
-            self._check_live_flag_locked(session)
-            if session.engine.ply > since_ply or session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
-                return session.to_state_response(include_moves=True)
+            _, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
+            ready = (
+                session.engine.ply > since_ply
+                or session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED)
+                or (session.tiebreak_match_id is not None and not session.is_tiebreak)
+            )
+            state = session.to_state_response(include_moves=True) if ready else None
+        await self._notify_tiebreak_updates(parent_to_notify, new_blitz)
+        if state is not None:
+            return state
 
         async with session.condition:
             try:
@@ -1095,15 +1407,19 @@ class MatchManager:
                     session.condition.wait_for(
                         lambda: session.engine.ply > since_ply
                         or session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED)
+                        or (session.tiebreak_match_id is not None and not session.is_tiebreak)
                     ),
                     timeout=clamped_timeout,
                 )
             except asyncio.TimeoutError:
                 pass
 
+        await self._sync_active_tiebreak_flag(session)
         async with session.lock:
-            self._check_live_flag_locked(session)
-            return session.to_state_response(include_moves=True)
+            _, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
+            state = session.to_state_response(include_moves=True)
+        await self._notify_tiebreak_updates(parent_to_notify, new_blitz)
+        return state
 
     async def submit_move(
         self,
@@ -1113,15 +1429,19 @@ class MatchManager:
         expected_ply: Optional[int] = None,
     ) -> MatchStateResponse:
         session = self.get_session(match_id)
+        parent_to_notify: Optional[MatchSession] = None
+        new_blitz: Optional[MatchSession] = None
         async with session.lock:
-            if self._check_live_flag_locked(session):
-                await self._notify(session, "game_over", {"reason": "timeout"})
+            timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
+            if timed_out:
+                await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
                 raise EngineError("GAME_OVER", "Match has already ended on time.", status_code=409)
 
-            if session.status == MatchStatus.WAITING:
-                raise EngineError("MATCH_NOT_STARTED", "Both players must join before moves can be played.", status_code=409)
-            if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
-                raise EngineError("GAME_OVER", "Match is already finished.", status_code=409)
+            self._ensure_playable_locked(
+                session,
+                "Both players must join before moves can be played.",
+                "Match is already finished.",
+            )
 
             actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
@@ -1148,8 +1468,8 @@ class MatchManager:
             start_if_idle = session.clock_start_mode == ClockStartMode.FIRST_MOVE
             clk_res = session.clock.commit_move(actor_side, start_if_idle=start_if_idle)
             if clk_res.timed_out:
-                self._apply_timeout_locked(session, actor_side)
-                await self._notify(session, "game_over", {"reason": "timeout"})
+                parent_to_notify, new_blitz = self._apply_timeout_locked(session, actor_side)
+                await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
                 raise EngineError("TIMEOUT", f"{actor_side} ran out of time.", status_code=409)
 
             outcome = session.engine.push_move(move_str, auto_claim_draw=session.auto_claim_draw)
@@ -1168,62 +1488,75 @@ class MatchManager:
             session.moves.append(move_rec)
             session.draw_offered_by = None
             session.updated_at_iso = now_iso
+            self.storage.save_move(session.match_id, move_rec)
 
             if outcome.is_game_over:
-                session.status = MatchStatus.COMPLETED
-                session.result = outcome.result
-                session.winner = outcome.winner
-                session.termination = outcome.termination
-                session.clock.stop()
-                self._cancel_timeout(session)
+                if outcome.winner in ("white", "black") and outcome.termination is not None:
+                    parent_to_notify = self._finalize_decisive_locked(session, outcome.winner, outcome.termination)
+                elif outcome.termination is not None:
+                    parent_to_notify, new_blitz = self._resolve_draw_locked(session, outcome.termination)
             else:
                 self._schedule_timeout(session)
+                self._persist(session)
 
-            self.storage.save_move(session.match_id, move_rec)
-            self._persist(session)
-            if outcome.is_game_over:
-                self._schedule_hf_upload(session)
             state = session.to_state_response(include_moves=True)
-            event_name = "game_over" if outcome.is_game_over else "move_made"
+            if session.status == MatchStatus.COMPLETED:
+                event_name = "game_over"
+            elif new_blitz is not None:
+                event_name = "tiebreak_started"
+            else:
+                event_name = "move_made"
 
-        await self._notify(session, event_name, {"move": move_rec.model_dump()})
+        extra: dict[str, Any] = {"move": move_rec.model_dump()}
+        if new_blitz is not None:
+            extra["tiebreak_match_id"] = new_blitz.match_id
+        await self._notify(session, event_name, extra)
+        await self._notify_tiebreak_updates(parent_to_notify, new_blitz)
         return state
 
     async def resign(self, match_id: str, token: Optional[str]) -> MatchStateResponse:
         session = self.get_session(match_id)
+        parent_to_notify: Optional[MatchSession] = None
+        new_blitz: Optional[MatchSession] = None
         async with session.lock:
-            if self._check_live_flag_locked(session):
-                return session.to_state_response(include_moves=True)
-            if session.status != MatchStatus.ACTIVE:
-                raise EngineError("GAME_OVER", "Can only resign an active match.", status_code=409)
+            timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
+            if timed_out:
+                state = session.to_state_response(include_moves=True)
+                await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
+                return state
+            self._ensure_playable_locked(
+                session,
+                "Can only resign an active match.",
+                "Can only resign an active match.",
+            )
 
             actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
                 raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required to resign.", status_code=401)
 
             winner: Literal["white", "black"] = "black" if actor_side == "white" else "white"
-            session.status = MatchStatus.COMPLETED
-            session.winner = winner
-            session.result = "1-0" if winner == "white" else "0-1"
-            session.termination = TerminationReason.RESIGNATION
-            session.draw_offered_by = None
-            session.clock.stop()
-            self._cancel_timeout(session)
-            session.updated_at_iso = utc_now_iso()
-            self._persist(session)
-            self._schedule_hf_upload(session)
+            parent_to_notify = self._finalize_decisive_locked(session, winner, TerminationReason.RESIGNATION)
             state = session.to_state_response(include_moves=True)
 
         await self._notify(session, "game_over", {"reason": "resignation", "resigned_by": actor_side})
+        await self._notify_tiebreak_updates(parent_to_notify, None)
         return state
 
     async def offer_or_accept_draw(self, match_id: str, token: Optional[str]) -> MatchStateResponse:
         session = self.get_session(match_id)
+        parent_to_notify: Optional[MatchSession] = None
+        new_blitz: Optional[MatchSession] = None
         async with session.lock:
-            if self._check_live_flag_locked(session):
-                return session.to_state_response(include_moves=True)
-            if session.status != MatchStatus.ACTIVE:
-                raise EngineError("GAME_OVER", "Can only offer/accept a draw in an active match.", status_code=409)
+            timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
+            if timed_out:
+                state = session.to_state_response(include_moves=True)
+                await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
+                return state
+            self._ensure_playable_locked(
+                session,
+                "Can only offer/accept a draw in an active match.",
+                "Can only offer/accept a draw in an active match.",
+            )
 
             actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
@@ -1231,34 +1564,34 @@ class MatchManager:
 
             opponent: Literal["white", "black"] = "black" if actor_side == "white" else "white"
             if session.draw_offered_by == opponent:
-                session.status = MatchStatus.COMPLETED
-                session.winner = "draw"
-                session.result = "1/2-1/2"
-                session.termination = TerminationReason.AGREEMENT
-                session.draw_offered_by = None
-                session.clock.stop()
-                self._cancel_timeout(session)
-                event_name = "game_over"
+                parent_to_notify, new_blitz = self._resolve_draw_locked(session, TerminationReason.AGREEMENT)
+                event_name = "game_over" if session.status == MatchStatus.COMPLETED else "tiebreak_started"
             else:
                 session.draw_offered_by = actor_side
+                session.updated_at_iso = utc_now_iso()
+                self._persist(session)
                 event_name = "draw_offered"
 
-            session.updated_at_iso = utc_now_iso()
-            self._persist(session)
-            if event_name == "game_over":
-                self._schedule_hf_upload(session)
             state = session.to_state_response(include_moves=True)
 
-        await self._notify(session, event_name, {"by": actor_side})
+        extra: dict[str, Any] = {"by": actor_side}
+        if new_blitz is not None:
+            extra["tiebreak_match_id"] = new_blitz.match_id
+        await self._notify(session, event_name, extra)
+        await self._notify_tiebreak_updates(parent_to_notify, new_blitz)
         return state
 
     async def claim_draw(self, match_id: str, token: Optional[str]) -> MatchStateResponse:
         session = self.get_session(match_id)
+        parent_to_notify: Optional[MatchSession] = None
+        new_blitz: Optional[MatchSession] = None
         async with session.lock:
-            if self._check_live_flag_locked(session):
-                return session.to_state_response(include_moves=True)
-            if session.status != MatchStatus.ACTIVE:
-                raise EngineError("GAME_OVER", "Match is not active.", status_code=409)
+            timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
+            if timed_out:
+                state = session.to_state_response(include_moves=True)
+                await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
+                return state
+            self._ensure_playable_locked(session, "Match is not active.", "Match is not active.")
 
             actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
@@ -1272,19 +1605,15 @@ class MatchManager:
                     status_code=409,
                 )
 
-            session.status = MatchStatus.COMPLETED
-            session.winner = "draw"
-            session.result = "1/2-1/2"
-            session.termination = reason
-            session.draw_offered_by = None
-            session.clock.stop()
-            self._cancel_timeout(session)
-            session.updated_at_iso = utc_now_iso()
-            self._persist(session)
-            self._schedule_hf_upload(session)
+            parent_to_notify, new_blitz = self._resolve_draw_locked(session, reason)
+            event_name = "game_over" if session.status == MatchStatus.COMPLETED else "tiebreak_started"
             state = session.to_state_response(include_moves=True)
 
-        await self._notify(session, "game_over", {"reason": reason.value, "claimed_by": actor_side})
+        extra: dict[str, Any] = {"reason": reason.value, "claimed_by": actor_side}
+        if new_blitz is not None:
+            extra["tiebreak_match_id"] = new_blitz.match_id
+        await self._notify(session, event_name, extra)
+        await self._notify_tiebreak_updates(parent_to_notify, new_blitz)
         return state
 
     async def abort_match(self, match_id: str, token: Optional[str]) -> MatchStateResponse:
@@ -1306,6 +1635,17 @@ class MatchManager:
             self._cancel_timeout(session)
             session.updated_at_iso = utc_now_iso()
             self._persist(session)
+            if session.tiebreak_match_id and not session.is_tiebreak:
+                tb = self.sessions.get(session.tiebreak_match_id)
+                if tb and tb.status in (MatchStatus.WAITING, MatchStatus.ACTIVE):
+                    tb.status = MatchStatus.ABORTED
+                    tb.result = "*"
+                    tb.winner = None
+                    tb.termination = TerminationReason.ABORTED
+                    tb.clock.stop()
+                    self._cancel_timeout(tb)
+                    tb.updated_at_iso = session.updated_at_iso
+                    self._persist(tb)
             state = session.to_state_response(include_moves=True)
 
         await self._notify(session, "game_over", {"reason": "aborted"})

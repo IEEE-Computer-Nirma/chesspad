@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -28,6 +28,10 @@ class TerminationReason(str, Enum):
     RESIGNATION = "resignation"
     AGREEMENT = "agreement"
     ABORTED = "aborted"
+    CAPTURE_POINTS = "capture_points"
+    BLITZ_TIEBREAK_CHECKMATE = "blitz_tiebreak_checkmate"
+    BLITZ_TIEBREAK_TIMEOUT = "blitz_tiebreak_timeout"
+    BLITZ_TIEBREAK_RESIGNATION = "blitz_tiebreak_resignation"
 
 
 class ClockStartMode(str, Enum):
@@ -168,12 +172,17 @@ class PlayerSlot(BaseModel):
     has_passcode: bool = False
 
 
+class CapturePoints(BaseModel):
+    white: int = 0
+    black: int = 0
+
+
 class MatchStateResponse(BaseModel):
     match_id: str
     status: MatchStatus
     result: Optional[Literal["1-0", "0-1", "1/2-1/2", "*"]] = "*"
     winner: Optional[Literal["white", "black", "draw"]] = None
-    termination: Optional[TerminationReason] = None
+    termination: Optional[Union[TerminationReason, str]] = None
     turn: Literal["white", "black"]
     ply: int
     fullmove_number: int
@@ -190,6 +199,7 @@ class MatchStateResponse(BaseModel):
     black: PlayerSlot
     clock: ClockSnapshot
     board_ascii: str = ""
+    capture_points: CapturePoints = Field(default_factory=CapturePoints)
     legal_moves_uci: list[str]
     legal_moves_san: list[str] = Field(default_factory=list)
     last_move: Optional[MoveRecord] = None
@@ -197,6 +207,8 @@ class MatchStateResponse(BaseModel):
     created_at_iso: str
     updated_at_iso: str
     metadata: Optional[dict] = None
+    tiebreak_match_id: Optional[str] = None
+    parent_match_id: Optional[str] = None
 
 
 class CreateMatchResponse(BaseModel):
@@ -236,7 +248,7 @@ class MatchSummaryResponse(BaseModel):
     result: Optional[Literal["1-0", "0-1", "1/2-1/2", "*"]] = "*"
     winner: Optional[Literal["white", "black", "draw"]] = None
     winner_name: Optional[str] = None
-    termination: Optional[TerminationReason] = None
+    termination: Optional[Union[TerminationReason, str]] = None
     turn: Literal["white", "black"]
     ply: int
     white: PlayerSlot
@@ -246,9 +258,12 @@ class MatchSummaryResponse(BaseModel):
     increment_ms: int
     white_ms: int
     black_ms: int
+    capture_points: CapturePoints = Field(default_factory=CapturePoints)
     created_at_iso: str
     updated_at_iso: str
     metadata: Optional[dict] = None
+    tiebreak_match_id: Optional[str] = None
+    parent_match_id: Optional[str] = None
 
 
 class MatchResultLogEntry(BaseModel):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 import chess
 import chess.pgn
@@ -22,6 +22,33 @@ class EngineError(Exception):
         self.status_code = status_code
 
 
+CAPTURE_PIECE_VALUES: dict[chess.PieceType, int] = {
+    chess.PAWN: 1,
+    chess.KNIGHT: 3,
+    chess.BISHOP: 3,
+    chess.ROOK: 5,
+    chess.QUEEN: 9,
+    chess.KING: 0,
+}
+
+
+def capture_points_for_move(board: chess.Board, move: chess.Move) -> int:
+    """Return capture points earned by a legal move from ``board``'s pre-move state."""
+    if not board.is_capture(move):
+        return 0
+    if board.is_en_passant(move):
+        captured_sq = chess.square(
+            chess.square_file(move.to_square),
+            chess.square_rank(move.from_square),
+        )
+        captured_piece = board.piece_at(captured_sq)
+    else:
+        captured_piece = board.piece_at(move.to_square)
+    if captured_piece is None:
+        return 0
+    return CAPTURE_PIECE_VALUES.get(captured_piece.piece_type, 0)
+
+
 @dataclass(frozen=True)
 class MoveOutcome:
     uci: str
@@ -35,6 +62,9 @@ class MoveOutcome:
     winner: Optional[Literal["white", "black", "draw"]]
     termination: Optional[TerminationReason]
     can_claim_draw: bool
+    capture_points: int = 0
+    white_capture_points: int = 0
+    black_capture_points: int = 0
 
 
 def format_pgn_clock(ms: Optional[int]) -> Optional[str]:
@@ -66,6 +96,54 @@ class ChessEngine:
         else:
             self.board = chess.Board()
         self.start_fen = self.board.fen()
+        self._white_capture_points: int = 0
+        self._black_capture_points: int = 0
+        self._capture_synced_moves: list[chess.Move] = []
+
+    def _record_capture(self, moving_side: Literal["white", "black"], points: int, move: chess.Move) -> None:
+        if points:
+            if moving_side == "white":
+                self._white_capture_points += points
+            else:
+                self._black_capture_points += points
+        self._capture_synced_moves.append(move)
+
+    def _sync_capture_points(self) -> None:
+        if self._capture_synced_moves == self.board.move_stack:
+            return
+        self._white_capture_points = 0
+        self._black_capture_points = 0
+        self._capture_synced_moves = []
+        replay_board = chess.Board(self.start_fen)
+        for mv in self.board.move_stack:
+            if not replay_board.is_legal(mv):
+                raise EngineError("ILLEGAL_MOVE", f"Illegal move '{mv.uci()}' in move history.", status_code=400)
+            moving_side: Literal["white", "black"] = "white" if replay_board.turn == chess.WHITE else "black"
+            points = capture_points_for_move(replay_board, mv)
+            replay_board.push(mv)
+            self._record_capture(moving_side, points, mv)
+
+    @property
+    def white_capture_points(self) -> int:
+        self._sync_capture_points()
+        return self._white_capture_points
+
+    @property
+    def black_capture_points(self) -> int:
+        self._sync_capture_points()
+        return self._black_capture_points
+
+    def replay_uci_move(self, uci_str: str) -> int:
+        """Replay a persisted legal UCI move and update capture points."""
+        self._sync_capture_points()
+        move = chess.Move.from_uci(uci_str)
+        if not self.board.is_legal(move):
+            raise EngineError("ILLEGAL_MOVE", f"Illegal persisted move '{uci_str}'.", status_code=400)
+        moving_side: Literal["white", "black"] = self.turn
+        points = capture_points_for_move(self.board, move)
+        self.board.push(move)
+        self._record_capture(moving_side, points, move)
+        return points
 
     @property
     def turn(self) -> Literal["white", "black"]:
@@ -128,12 +206,15 @@ class ChessEngine:
         raise EngineError("ILLEGAL_MOVE", f"Illegal or invalid move '{cleaned}' for current position.", status_code=400)
 
     def push_move(self, move_str: str, auto_claim_draw: bool = False) -> MoveOutcome:
+        self._sync_capture_points()
         moving_side = self.turn
         move_number = self.board.fullmove_number
         move = self.parse_move(move_str)
         san = self.board.san(move)
         uci = move.uci()
+        capture_pts = capture_points_for_move(self.board, move)
         self.board.push(move)
+        self._record_capture(moving_side, capture_pts, move)
 
         result: Literal["1-0", "0-1", "1/2-1/2", "*"] = "*"
         winner: Optional[Literal["white", "black", "draw"]] = None
@@ -183,6 +264,9 @@ class ChessEngine:
             winner=winner,
             termination=termination,
             can_claim_draw=self.can_claim_draw(),
+            capture_points=capture_pts,
+            white_capture_points=self._white_capture_points,
+            black_capture_points=self._black_capture_points,
         )
 
     def export_pgn(
@@ -192,7 +276,7 @@ class ChessEngine:
         white_name: str,
         black_name: str,
         result: str,
-        termination: Optional[TerminationReason],
+        termination: Optional[Union[TerminationReason, str]],
         time_control: str,
         date_str: str,
         moves: list[MoveRecord],
@@ -206,7 +290,7 @@ class ChessEngine:
         game.headers["Result"] = result
         game.headers["TimeControl"] = time_control
         if termination is not None:
-            game.headers["Termination"] = termination.value
+            game.headers["Termination"] = termination.value if hasattr(termination, "value") else str(termination)
         if self.start_fen != chess.STARTING_FEN:
             game.headers["SetUp"] = "1"
             game.headers["FEN"] = self.start_fen

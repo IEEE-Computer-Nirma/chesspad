@@ -138,14 +138,21 @@ async def test_draw_offer_and_long_poll(client: httpx.AsyncClient):
     assert wait_res.status_code == 200
     assert wait_res.json()["ply"] == 1
 
-    # Offer and accept draw
+    # Offer and accept draw with equal capture points -> starts 60+0 blitz tiebreak (never finalizes a draw)
     offer = await client.post(f"/api/matches/{match_id}/draw/offer", headers={"Authorization": f"Bearer {w_tok}"})
     assert offer.json()["draw_offered_by"] == "white"
 
     accept = await client.post(f"/api/matches/{match_id}/draw/offer", headers={"Authorization": f"Bearer {b_tok}"})
-    assert accept.json()["status"] == "completed"
-    assert accept.json()["result"] == "1/2-1/2"
-    assert accept.json()["termination"] == "agreement"
+    accept_data = accept.json()
+    assert accept_data["status"] == "active"
+    assert accept_data["result"] == "*"
+    assert accept_data["tiebreak_match_id"] is not None
+
+    tb_state = (await client.get(f"/api/matches/{accept_data['tiebreak_match_id']}")).json()
+    assert tb_state["clock"]["initial_ms"] == 60_000
+    assert tb_state["clock"]["increment_ms"] == 0
+    assert tb_state["clock"]["untimed"] is False
+    assert (await client.get("/api/results")).json() == []
 
 
 @pytest.mark.asyncio
@@ -164,14 +171,19 @@ async def test_timeout_insufficient_material_is_draw(client: httpx.AsyncClient):
     )
     data = create_res.json()
     match_id = data["match"]["match_id"]
-    # Fast-forward clock in test to verify FIDE insufficient material rule on flag
+    # Fast-forward clock in test to verify FIDE insufficient material rule on flag triggers blitz tiebreak when capture points tie
     session = app.state.manager.sessions[match_id]
     session.clock.white_ms = 20
     await asyncio.sleep(0.06)
     state = (await client.get(f"/api/matches/{match_id}")).json()
-    assert state["status"] == "completed"
-    assert state["result"] == "1/2-1/2"
-    assert state["termination"] == "timeout_insufficient_material"
+    assert state["status"] == "active"
+    assert state["result"] == "*"
+    assert state["tiebreak_match_id"] is not None
+    tb_state = (await client.get(f"/api/matches/{state['tiebreak_match_id']}")).json()
+    assert tb_state["clock"]["initial_ms"] == 60_000
+    assert tb_state["clock"]["increment_ms"] == 0
+    assert tb_state["clock"]["untimed"] is False
+    assert (await client.get("/api/results")).json() == []
 
 
 @pytest.mark.asyncio
