@@ -274,6 +274,7 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function showTab(tab) {
+    document.body.classList.remove('arena-mode');
     cleanupMatchConnection();
     clockTicker.stop();
     currentMatchId = null;
@@ -298,6 +299,7 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function showAdminView() {
+    document.body.classList.remove('arena-mode');
     cleanupMatchConnection();
     clockTicker.stop();
     currentMatchId = null;
@@ -337,6 +339,7 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function navigateToMatch(matchId) {
+    document.body.classList.add('arena-mode');
     currentMatchId = matchId;
     viewingPly = null;
     hideAllViews();
@@ -362,6 +365,13 @@ with httpx.Client(timeout=35.0) as client:
 
       const liveMatches = matches.filter((m) => m.status === 'active' || m.status === 'waiting');
       const completedMatches = matches.filter((m) => m.status === 'completed');
+
+      const statActive = document.getElementById('stat-active-matches');
+      const statComp = document.getElementById('stat-completed-matches');
+      const statTeams = document.getElementById('stat-teams-count');
+      if (statActive) statActive.textContent = String(liveMatches.length);
+      if (statComp) statComp.textContent = String(completedMatches.length);
+      if (statTeams) statTeams.textContent = String(teams.length);
 
       // Your Assigned Match Rooms (for signed-in team)
       const myRoomsPanel = document.getElementById('my-rooms-panel');
@@ -1121,6 +1131,30 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   document.getElementById('btn-back-live').onclick = () => showTab('live');
   document.getElementById('btn-refresh-live').onclick = () => refreshData();
   document.getElementById('btn-refresh-teams').onclick = () => refreshData();
+  const btnHeroTeams = document.getElementById('btn-hero-teams');
+  if (btnHeroTeams) btnHeroTeams.onclick = () => showTab('teams');
+  const btnHeroApi = document.getElementById('btn-hero-api');
+  if (btnHeroApi) btnHeroApi.onclick = () => showTab('api');
+
+  const heroGrid = document.getElementById('hero-mini-grid');
+  if (heroGrid && typeof PIECE_SVGS !== 'undefined') {
+    const showcaseLayout = [
+      'bR', null, 'bK', null,
+      null, 'bN', 'bP', 'wQ',
+      'wB', 'wN', null, null,
+      null, 'wP', null, 'wK'
+    ];
+    heroGrid.innerHTML = '';
+    showcaseLayout.forEach((pk, idx) => {
+      const sq = document.createElement('div');
+      const row = Math.floor(idx / 4);
+      const col = idx % 4;
+      const isAccent = idx === 5 || idx === 9;
+      sq.className = 'hero-sq ' + (isAccent ? 'accent' : (row + col) % 2 === 0 ? 'light' : 'dark');
+      if (pk && PIECE_SVGS[pk]) sq.innerHTML = PIECE_SVGS[pk];
+      heroGrid.appendChild(sq);
+    });
+  }
 
   // Admin
   document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
