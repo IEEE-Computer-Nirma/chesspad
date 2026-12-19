@@ -133,6 +133,14 @@ class ChessEngine:
         self._sync_capture_points()
         return self._black_capture_points
 
+    def pop_move(self) -> chess.Move:
+        """Undo the most recent move and resynchronize capture points."""
+        if not self.board.move_stack:
+            raise EngineError("NO_MOVES_TO_UNDO", "There are no moves to undo.", status_code=409)
+        move = self.board.pop()
+        self._sync_capture_points()
+        return move
+
     def replay_uci_move(self, uci_str: str) -> int:
         """Replay a persisted legal UCI move and update capture points."""
         self._sync_capture_points()

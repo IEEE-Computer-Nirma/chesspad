@@ -903,6 +903,20 @@ body.arena-mode .tag-wait {
   background: linear-gradient(90deg, rgba(120, 31, 50, 0.24) 0%, var(--surface) 45%);
 }
 
+.player-bar.winner {
+  background: linear-gradient(135deg, #E8C975 0%, #D4AF37 38%, #F3DE9A 55%, #C59B27 80%, #B3871D 100%);
+  color: #211D1B;
+}
+
+.player-bar.winner .player-name,
+.player-bar.winner .material-adv {
+  color: #211D1B;
+}
+
+.player-bar.winner .captured-row {
+  color: #3A2E23;
+}
+
 .player-left {
   display: flex;
   flex-direction: column;

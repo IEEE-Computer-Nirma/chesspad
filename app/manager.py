@@ -163,6 +163,7 @@ class MatchSession:
         self.winner = winner
         self.termination = termination
         self.draw_offered_by = draw_offered_by
+        self.undo_requested_by: Optional[Literal["white", "black"]] = None
         self.moves: list[MoveRecord] = moves or []
         self.created_at_iso = created_at_iso or utc_now_iso()
         self.updated_at_iso = updated_at_iso or self.created_at_iso
@@ -238,6 +239,7 @@ class MatchSession:
             is_stalemate=self.engine.board.is_stalemate(),
             can_claim_draw=self.engine.can_claim_draw() and not board_locked,
             draw_offered_by=self.draw_offered_by,
+            undo_requested_by=self.undo_requested_by,
             clock_start_mode=self.clock_start_mode,
             auto_claim_draw=self.auto_claim_draw,
             white=PlayerSlot(
@@ -1430,11 +1432,28 @@ class MatchManager:
             black_passcode=black_passcode,
         )
 
-    async def join_match(self, match_id: str, req: JoinMatchRequest) -> JoinMatchResponse:
+    async def join_match(
+        self,
+        match_id: str,
+        req: JoinMatchRequest,
+        player_token: Optional[str] = None,
+    ) -> JoinMatchResponse:
         session = self.get_session(match_id)
         async with session.lock:
             if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
                 raise EngineError("GAME_OVER", "Cannot join a finished match.", status_code=409)
+
+            if player_token:
+                existing_side = session.resolve_side(player_token)
+                if existing_side is not None:
+                    if req.side not in ("auto", "random", existing_side):
+                        raise EngineError("ALREADY_JOINED", "You have already joined this match.", status_code=409)
+                    existing_token = session.white_token if existing_side == "white" else session.black_token
+                    return JoinMatchResponse(
+                        match=session.to_state_response(include_moves=True),
+                        side=existing_side,
+                        player_token=existing_token or player_token,
+                    )
 
             chosen_side: Optional[Literal["white", "black"]] = None
             unlocked_by_passcode = False
@@ -1452,12 +1471,17 @@ class MatchManager:
                 else:
                     raise EngineError("INVALID_PASSCODE", "Invalid passcode for this match.", status_code=401)
             elif team:
-                # Team key can unlock its assigned seat OR claim an open seat
-                if session.white_team_id == team["team_id"] and req.side in ("auto", "white"):
-                    chosen_side = "white"
-                    unlocked_by_passcode = True
-                elif session.black_team_id == team["team_id"] and req.side in ("auto", "black"):
-                    chosen_side = "black"
+                existing_team_side: Optional[Literal["white", "black"]] = None
+                if session.white_team_id == team["team_id"]:
+                    existing_team_side = "white"
+                elif session.black_team_id == team["team_id"]:
+                    existing_team_side = "black"
+
+                # Team key can unlock its assigned seat OR claim an open seat (never both seats)
+                if existing_team_side is not None:
+                    if req.side not in ("auto", "random", existing_team_side):
+                        raise EngineError("ALREADY_JOINED", "Your team has already joined this match.", status_code=409)
+                    chosen_side = existing_team_side
                     unlocked_by_passcode = True
                 elif req.side == "white" and not session.white_joined and not session.white_team_id:
                     chosen_side = "white"
@@ -1497,6 +1521,9 @@ class MatchManager:
                         raise EngineError("PASSCODE_REQUIRED", "No public open seats available; passcode or team_key required.", status_code=401)
                     chosen_side = secrets.choice(open_sides)
 
+            was_joined_on_side = session.white_joined if chosen_side == "white" else session.black_joined
+            was_waiting = session.status == MatchStatus.WAITING
+
             if chosen_side == "white":
                 token = session.white_token or _new_token("wht")
                 session.white_token = token
@@ -1520,17 +1547,26 @@ class MatchManager:
                     session.black_name = req.player_name or "Black"
                 session.black_joined = True
 
-            if session.white_joined and session.black_joined:
+            just_started = was_waiting and session.white_joined and session.black_joined
+            if just_started:
                 session.status = MatchStatus.ACTIVE
                 if session.clock_start_mode == ClockStartMode.BOTH_JOINED and not session.clock.running:
                     session.clock.start(session.engine.turn)
                     self._schedule_timeout(session)
 
-            session.updated_at_iso = utc_now_iso()
-            self._persist(session)
+            if not was_joined_on_side or just_started:
+                session.updated_at_iso = utc_now_iso()
+                self._persist(session)
 
         display_name = session.white_name if chosen_side == "white" else session.black_name
-        await self._notify(session, "player_joined", {"side": chosen_side, "player_name": display_name})
+        if not was_joined_on_side:
+            await self._notify(session, "player_joined", {"side": chosen_side, "player_name": display_name})
+        if just_started:
+            await self._notify(
+                session,
+                "match_started",
+                {"white": session.white_name, "black": session.black_name},
+            )
         return JoinMatchResponse(
             match=session.to_state_response(include_moves=True),
             side=chosen_side,
@@ -1668,6 +1704,7 @@ class MatchManager:
             )
             session.moves.append(move_rec)
             session.draw_offered_by = None
+            session.undo_requested_by = None
             session.updated_at_iso = now_iso
             self.storage.save_move(session.match_id, move_rec)
 
@@ -1795,6 +1832,108 @@ class MatchManager:
             extra["tiebreak_match_id"] = new_blitz.match_id
         await self._notify(session, event_name, extra)
         await self._notify_tiebreak_updates(parent_to_notify, new_blitz)
+        return state
+
+    def _apply_undo_locked(self, session: MatchSession) -> MoveRecord:
+        if not session.moves or session.engine.ply == 0:
+            raise EngineError("NO_MOVES_TO_UNDO", "There are no moves to undo.", status_code=409)
+
+        undone = session.moves.pop()
+        session.engine.pop_move()
+        self.storage.delete_move(session.match_id, undone.ply)
+        session.draw_offered_by = None
+        session.undo_requested_by = None
+
+        if session.status == MatchStatus.COMPLETED:
+            session.status = MatchStatus.ACTIVE
+            session.result = "*"
+            session.winner = None
+            session.termination = None
+            session.outcome_ply = None
+
+        if not session.clock.untimed:
+            prev_same_side = next((m for m in reversed(session.moves) if m.side == undone.side), None)
+            restored_ms = (
+                prev_same_side.clock_after_ms
+                if (prev_same_side is not None and prev_same_side.clock_after_ms is not None)
+                else session.clock.initial_ms
+            )
+            if undone.side == "white":
+                session.clock.white_ms = restored_ms
+            else:
+                session.clock.black_ms = restored_ms
+
+            if len(session.moves) == 0 and session.clock_start_mode == ClockStartMode.FIRST_MOVE:
+                session.clock.stop()
+                session.clock.white_ms = session.clock.initial_ms
+                session.clock.black_ms = session.clock.initial_ms
+                self._cancel_timeout(session)
+            else:
+                session.clock.start(session.engine.turn)
+                self._schedule_timeout(session)
+        else:
+            session.clock.stop()
+            self._cancel_timeout(session)
+
+        session.updated_at_iso = utc_now_iso()
+        self._persist(session)
+        return undone
+
+    async def undo_move(
+        self,
+        match_id: str,
+        token: Optional[str],
+        opponent_token: Optional[str] = None,
+    ) -> MatchStateResponse:
+        session = self.get_session(match_id)
+        async with session.lock:
+            if session.status == MatchStatus.WAITING:
+                raise EngineError("MATCH_NOT_STARTED", "Match has not started yet.", status_code=409)
+            if session.status == MatchStatus.ABORTED:
+                raise EngineError("GAME_OVER", "Cannot undo an aborted match.", status_code=409)
+            if session.tiebreak_match_id and not session.is_tiebreak:
+                raise EngineError(
+                    "GAME_OVER",
+                    f"Cannot undo main game after tiebreak '{session.tiebreak_match_id}' has started.",
+                    status_code=409,
+                )
+            is_admin = session.is_admin(token) or bool(
+                settings.admin_api_key and token and secrets.compare_digest(token, settings.admin_api_key)
+            )
+            actor_side = self._resolve_actor_side(session, token)
+            second_side = self._resolve_actor_side(session, opponent_token) if opponent_token else None
+            if not is_admin and actor_side is None:
+                raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required to undo.", status_code=401)
+
+            if not session.moves or session.engine.ply == 0:
+                raise EngineError("NO_MOVES_TO_UNDO", "There are no moves to undo.", status_code=409)
+
+            controls_both = is_admin or (
+                actor_side is not None and second_side is not None and actor_side != second_side
+            )
+
+            undone_rec: Optional[MoveRecord] = None
+            if controls_both:
+                undone_rec = self._apply_undo_locked(session)
+                event_name = "move_undone"
+                extra: dict[str, Any] = {"undone_move": undone_rec.model_dump(), "by": actor_side or "admin"}
+            else:
+                assert actor_side is not None
+                opponent: Literal["white", "black"] = "black" if actor_side == "white" else "white"
+                if session.undo_requested_by == opponent:
+                    undone_rec = self._apply_undo_locked(session)
+                    event_name = "move_undone"
+                    extra = {"undone_move": undone_rec.model_dump(), "by": actor_side}
+                else:
+                    session.undo_requested_by = actor_side
+                    session.updated_at_iso = utc_now_iso()
+                    self._persist(session)
+                    event_name = "undo_requested"
+                    extra = {"by": actor_side}
+
+            state = session.to_state_response(include_moves=True)
+
+        await self._notify(session, event_name, extra)
         return state
 
     async def abort_match(self, match_id: str, token: Optional[str]) -> MatchStateResponse:

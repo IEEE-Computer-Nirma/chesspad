@@ -237,6 +237,10 @@ class MatchStorage:
                 ),
             )
 
+    def delete_move(self, match_id: str, ply: int) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM moves WHERE match_id = ? AND ply = ?", (match_id, ply))
+
     def load_all_matches(self) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM matches ORDER BY updated_at_iso DESC LIMIT 200").fetchall()

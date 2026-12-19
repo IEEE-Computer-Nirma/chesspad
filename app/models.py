@@ -220,6 +220,7 @@ class MatchStateResponse(BaseModel):
     is_stalemate: bool
     can_claim_draw: bool
     draw_offered_by: Optional[Literal["white", "black"]] = None
+    undo_requested_by: Optional[Literal["white", "black"]] = None
     clock_start_mode: ClockStartMode
     auto_claim_draw: bool
     white: PlayerSlot

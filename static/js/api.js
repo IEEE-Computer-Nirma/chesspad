@@ -231,6 +231,15 @@ const ApiClient = {
     });
   },
 
+  undoMove(matchId, token, opponentToken = null) {
+    const headers = { Authorization: `Bearer ${token}` };
+    if (opponentToken) headers['X-Opponent-Token'] = opponentToken;
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/undo`, {
+      method: 'POST',
+      headers,
+    });
+  },
+
   connectMatchWS(matchId, onMessage, onStatus) {
     const wsBase = API_BASE.replace(/^http/, 'ws');
     const ws = new WebSocket(`${wsBase}/ws/matches/${encodeURIComponent(matchId)}`);
