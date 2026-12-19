@@ -96,12 +96,14 @@ async def join_match(
     authorization: Optional[str] = Header(default=None),
     x_player_token: Optional[str] = Header(default=None),
 ) -> JoinMatchResponse:
-    if not body.team_key:
-        bearer = _extract_token(authorization, x_player_token)
-        if bearer and bearer.startswith("cp_"):
-            body.team_key = bearer
+    bearer = _extract_token(authorization, x_player_token)
+    player_token: Optional[str] = None
+    if not body.team_key and bearer and bearer.startswith("cp_"):
+        body.team_key = bearer
+    elif bearer and not bearer.startswith("cp_"):
+        player_token = bearer
     manager = request.app.state.manager
-    return await manager.join_match(match_id, body)
+    return await manager.join_match(match_id, body, player_token=player_token)
 
 
 @router.get("/{match_id}", response_model=MatchStateResponse, summary="Get current match state")
@@ -172,6 +174,20 @@ async def claim_draw(
     token = _extract_token(authorization, x_player_token)
     manager = request.app.state.manager
     return await manager.claim_draw(match_id, token)
+
+
+@router.post("/{match_id}/undo", response_model=MatchStateResponse, summary="Undo the last move (immediate for single-player/admin, request+approval for multiplayer)")
+async def undo_move(
+    request: Request,
+    match_id: str,
+    authorization: Optional[str] = Header(default=None),
+    x_player_token: Optional[str] = Header(default=None),
+    x_opponent_token: Optional[str] = Header(default=None),
+) -> MatchStateResponse:
+    token = _extract_token(authorization, x_player_token)
+    opponent_token = x_opponent_token.strip() if x_opponent_token else None
+    manager = request.app.state.manager
+    return await manager.undo_move(match_id, token, opponent_token=opponent_token)
 
 
 @router.post("/{match_id}/abort", response_model=MatchStateResponse, summary="Abort a match")

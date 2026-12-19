@@ -273,7 +273,13 @@ with httpx.Client(timeout=35.0) as client:
     });
   }
 
-  function showTab(tab) {
+  function buildBaseUrl(tab = 'live') {
+    const base = window.location.hostname.endsWith('github.io') ? window.location.pathname : '/';
+    if (!tab || tab === 'live') return base;
+    return `${base}?tab=${encodeURIComponent(tab)}`;
+  }
+
+  function showTab(tab, pushHistory = true) {
     document.body.classList.remove('arena-mode');
     cleanupMatchConnection();
     clockTicker.stop();
@@ -289,16 +295,15 @@ with httpx.Client(timeout=35.0) as client:
     else if (tab === 'teams') viewTeams.classList.remove('hidden');
     else if (tab === 'api') viewApi.classList.remove('hidden');
 
-    if (window.location.search || window.location.pathname.startsWith('/match') || window.location.pathname === '/admin') {
-      const base = window.location.hostname.endsWith('github.io') ? window.location.pathname : '/';
-      window.history.pushState({}, '', base);
+    if (pushHistory) {
+      window.history.pushState({ view: 'tab', tab, canGoBack: true }, '', buildBaseUrl(tab));
     }
 
     wsStatusEl.classList.add('hidden');
     refreshData();
   }
 
-  function showAdminView() {
+  function showAdminView(pushHistory = true) {
     document.body.classList.remove('arena-mode');
     cleanupMatchConnection();
     clockTicker.stop();
@@ -308,6 +313,10 @@ with httpx.Client(timeout=35.0) as client:
     navTabs.classList.remove('hidden');
     updateTabButtons('');
     viewAdmin.classList.remove('hidden');
+    if (pushHistory) {
+      const base = window.location.hostname.endsWith('github.io') ? `${window.location.pathname}?admin=1` : '/admin';
+      window.history.pushState({ view: 'admin', canGoBack: true }, '', base);
+    }
     wsStatusEl.classList.add('hidden');
     checkAdminAuth();
   }
@@ -338,7 +347,7 @@ with httpx.Client(timeout=35.0) as client:
     return `${window.location.origin}/match/${matchId}`;
   }
 
-  function navigateToMatch(matchId) {
+  function navigateToMatch(matchId, pushHistory = true) {
     document.body.classList.add('arena-mode');
     currentMatchId = matchId;
     viewingPly = null;
@@ -346,10 +355,12 @@ with httpx.Client(timeout=35.0) as client:
     navTabs.classList.add('hidden');
     viewMatch.classList.remove('hidden');
 
-    if (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:') {
-      window.history.pushState({}, '', `?match=${matchId}`);
-    } else {
-      window.history.pushState({}, '', `/match/${matchId}`);
+    if (pushHistory) {
+      if (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:') {
+        window.history.pushState({ view: 'match', matchId, canGoBack: true }, '', `?match=${matchId}`);
+      } else {
+        window.history.pushState({ view: 'match', matchId, canGoBack: true }, '', `/match/${matchId}`);
+      }
     }
     openMatchSession(matchId);
   }
@@ -743,8 +754,23 @@ with httpx.Client(timeout=35.0) as client:
       matchId,
       (msg) => {
         if (msg.match) {
+          if (msg.event === 'move_undone') {
+            viewingPly = null;
+          }
           const isNewMove = currentState && msg.match.ply > currentState.ply;
           applyMatchState(msg.match, isNewMove);
+          if (msg.event === 'match_started') {
+            showToast('Opponent joined — match started!', 'success');
+          } else if (msg.event === 'move_undone') {
+            showToast('Move undone', 'info');
+          } else if (msg.event === 'undo_requested') {
+            const wTok = getTokenForSide(msg.match, 'white');
+            const bTok = getTokenForSide(msg.match, 'black');
+            const mySide = wTok && !bTok ? 'white' : (bTok && !wTok ? 'black' : null);
+            if (mySide && msg.by && msg.by !== mySide) {
+              showToast('Opponent requested to undo the last move', 'info');
+            }
+          }
         }
       },
       (status) => {
@@ -936,8 +962,10 @@ with httpx.Client(timeout=35.0) as client:
     updateSeatBarControls(topSide, topSlot, document.getElementById('top-seat-btn'), state);
     updateSeatBarControls(botSide, botSlot, document.getElementById('bot-seat-btn'), state);
 
-    document.getElementById('top-bar').className = 'player-bar' + (state.status === 'active' && state.turn === topSide ? ' active-turn' : '');
-    document.getElementById('bot-bar').className = 'player-bar' + (state.status === 'active' && state.turn === botSide ? ' active-turn' : '');
+    const topWinner = state.status === 'completed' && state.winner === topSide ? ' winner' : '';
+    const botWinner = state.status === 'completed' && state.winner === botSide ? ' winner' : '';
+    document.getElementById('top-bar').className = 'player-bar' + (state.status === 'active' && state.turn === topSide ? ' active-turn' : '') + topWinner;
+    document.getElementById('bot-bar').className = 'player-bar' + (state.status === 'active' && state.turn === botSide ? ' active-turn' : '') + botWinner;
 
     const mat = boardUI.computeMaterial(displayFen);
     renderCaptured(
@@ -956,10 +984,12 @@ with httpx.Client(timeout=35.0) as client:
     if (!isLiveView) {
       statusText = `History Ply ${viewingPly}/${state.ply}`;
     } else if (state.status === 'waiting') {
-      statusText = 'Waiting for players';
+      const oneJoined = Boolean(state.white.joined) !== Boolean(state.black.joined);
+      statusText = oneJoined ? 'Waiting for opponent...' : 'Waiting for players';
     } else if (state.status === 'active') {
       statusText = `${state.turn.toUpperCase()} to move${state.in_check ? ' (Check)' : ''}`;
       if (state.draw_offered_by) statusText += ` — Draw offered by ${state.draw_offered_by}`;
+      if (state.undo_requested_by) statusText += ` — Undo requested by ${state.undo_requested_by}`;
     } else {
       const winnerLabel = state.winner_name ? ` — ${state.winner_name}` : '';
       statusText = `${state.result} (${state.termination || state.status})${winnerLabel}`;
@@ -967,9 +997,25 @@ with httpx.Client(timeout=35.0) as client:
     banner.innerHTML = `<span>${statusText}</span><span class="tag">${state.status}</span>`;
 
     const hasPlayerToken = Boolean(getAnyPlayerToken(state));
-    ['btn-resign', 'btn-draw-offer', 'btn-draw-claim'].forEach((id) => {
+    ['btn-undo', 'btn-resign', 'btn-draw-offer', 'btn-draw-claim'].forEach((id) => {
       document.getElementById(id).classList.toggle('hidden', !hasPlayerToken);
     });
+    const wTok = getTokenForSide(state, 'white');
+    const bTok = getTokenForSide(state, 'black');
+    const controlsBoth = Boolean(wTok && bTok);
+    const mySide = wTok && !bTok ? 'white' : (bTok && !wTok ? 'black' : null);
+    const canUndoStatus = state.status === 'active' || (state.status === 'completed' && !state.tiebreak_match_id);
+    const undoBtn = document.getElementById('btn-undo');
+    if (!controlsBoth && mySide && state.undo_requested_by && state.undo_requested_by !== mySide) {
+      undoBtn.textContent = 'Accept Undo';
+      undoBtn.disabled = !(hasPlayerToken && canUndoStatus && state.ply > 0);
+    } else if (!controlsBoth && mySide && state.undo_requested_by === mySide) {
+      undoBtn.textContent = 'Undo Requested';
+      undoBtn.disabled = true;
+    } else {
+      undoBtn.textContent = 'Undo';
+      undoBtn.disabled = !(hasPlayerToken && canUndoStatus && state.ply > 0);
+    }
     document.getElementById('btn-resign').disabled = !(state.status === 'active' && hasPlayerToken);
     document.getElementById('btn-draw-offer').disabled = !(state.status === 'active' && hasPlayerToken);
     document.getElementById('btn-draw-claim').disabled = !(state.status === 'active' && hasPlayerToken && state.can_claim_draw);
@@ -1128,7 +1174,13 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   });
   document.getElementById('nav-home').onclick = (e) => { e.preventDefault(); showTab('live'); };
   document.getElementById('btn-goto-standings').onclick = () => showTab('standings');
-  document.getElementById('btn-back-live').onclick = () => showTab('live');
+  document.getElementById('btn-back-live').onclick = () => {
+    if (window.history.state && window.history.state.canGoBack && window.history.length > 1) {
+      window.history.back();
+    } else {
+      showTab('live');
+    }
+  };
   document.getElementById('btn-refresh-live').onclick = () => refreshData();
   document.getElementById('btn-refresh-teams').onclick = () => refreshData();
   const btnHeroTeams = document.getElementById('btn-hero-teams');
@@ -1454,24 +1506,68 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     }
   };
 
+  document.getElementById('btn-undo').onclick = async () => {
+    if (!currentState) return;
+    const wTok = getTokenForSide(currentState, 'white');
+    const bTok = getTokenForSide(currentState, 'black');
+    const primaryTok = wTok || bTok || getAnyPlayerToken(currentState);
+    if (!primaryTok) return;
+    const opponentTok = wTok && bTok ? bTok : null;
+    try {
+      const updated = await ApiClient.undoMove(currentState.match_id, primaryTok, opponentTok);
+      if (updated.ply < currentState.ply) {
+        viewingPly = null;
+      } else if (updated.undo_requested_by) {
+        showToast('Undo request sent to opponent', 'info');
+      }
+      applyMatchState(updated, false);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
   document.getElementById('btn-copy-fen').onclick = () => {
     if (currentState) copyText(currentState.fen, 'FEN copied');
   };
 
   renderTeamHeader();
 
-  // Initial route
-  const params = new URLSearchParams(window.location.search);
-  const pathMatch = window.location.pathname.match(/^\/match\/([A-Za-z0-9_-]+)/);
-  if (params.get('match')) {
-    navigateToMatch(params.get('match'));
-  } else if (pathMatch) {
-    navigateToMatch(pathMatch[1]);
-  } else if (params.get('admin') === '1' || window.location.pathname === '/admin') {
-    showAdminView();
-  } else {
-    showTab('live');
+  function routeFromLocation(pushHistory = false) {
+    const params = new URLSearchParams(window.location.search);
+    const pathMatch = window.location.pathname.match(/^\/match\/([A-Za-z0-9_-]+)/);
+    if (params.get('match')) {
+      navigateToMatch(params.get('match'), pushHistory);
+      return { view: 'match', matchId: params.get('match') };
+    }
+    if (pathMatch) {
+      navigateToMatch(pathMatch[1], pushHistory);
+      return { view: 'match', matchId: pathMatch[1] };
+    }
+    if (params.get('admin') === '1' || window.location.pathname === '/admin') {
+      showAdminView(pushHistory);
+      return { view: 'admin' };
+    }
+    const tab = params.get('tab') || 'live';
+    showTab(tab, pushHistory);
+    return { view: 'tab', tab };
   }
+
+  window.addEventListener('popstate', (e) => {
+    const st = e.state;
+    if (st && st.view === 'match' && st.matchId) {
+      navigateToMatch(st.matchId, false);
+    } else if (st && st.view === 'admin') {
+      showAdminView(false);
+    } else if (st && st.view === 'tab') {
+      showTab(st.tab || 'live', false);
+    } else {
+      routeFromLocation(false);
+    }
+  });
+
+  // Initial route
+  const initialRoute = routeFromLocation(false);
+  window.history.replaceState({ ...initialRoute, canGoBack: false }, '', window.location.href);
 
   setInterval(() => {
     if (!currentMatchId) refreshData();
