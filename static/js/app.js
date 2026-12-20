@@ -43,6 +43,65 @@ with httpx.Client(timeout=35.0) as client:
             ply = res.json()["ply"]`;
 
   let currentMatchId = null;
+
+  const pageState = {
+    live: 1,
+    recent: 1,
+    standings: 1,
+    results: 1,
+    teams: 1,
+    adminMatches: 1,
+    adminTeams: 1,
+  };
+
+  function paginate(items, key, pageSize) {
+    const total = items.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (!pageState[key] || pageState[key] < 1) pageState[key] = 1;
+    if (pageState[key] > totalPages) pageState[key] = totalPages;
+    const page = pageState[key];
+    const startIdx = (page - 1) * pageSize;
+    return {
+      slice: items.slice(startIdx, startIdx + pageSize),
+      page,
+      totalPages,
+      total,
+      startIdx,
+    };
+  }
+
+  function renderPagination(containerId, key, info) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (info.totalPages <= 1) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    const from = info.startIdx + 1;
+    const to = Math.min(info.startIdx + info.slice.length, info.total);
+    el.innerHTML = `
+      <span>Showing ${from}&ndash;${to} of ${info.total}</span>
+      <div class="pagination-controls">
+        <button type="button" class="btn btn-sm pg-prev" ${info.page <= 1 ? 'disabled' : ''}>Prev</button>
+        <span class="pagination-info">Page ${info.page} / ${info.totalPages}</span>
+        <button type="button" class="btn btn-sm pg-next" ${info.page >= info.totalPages ? 'disabled' : ''}>Next</button>
+      </div>
+    `;
+    el.querySelector('.pg-prev').onclick = () => {
+      if (pageState[key] > 1) {
+        pageState[key] -= 1;
+        refreshData();
+      }
+    };
+    el.querySelector('.pg-next').onclick = () => {
+      if (pageState[key] < info.totalPages) {
+        pageState[key] += 1;
+        refreshData();
+      }
+    };
+  }
   let currentState = null;
   let activeWs = null;
   let reconnectTimer = null;
@@ -424,10 +483,11 @@ with httpx.Client(timeout=35.0) as client:
       // Active & Open Matches Table
       const liveBody = document.getElementById('live-matches-tbody');
       liveBody.innerHTML = '';
+      const livePage = paginate(liveMatches, 'live', 6);
       if (!liveMatches.length) {
         liveBody.innerHTML = '<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">No active matches right now.</td></tr>';
       } else {
-        for (const m of liveMatches) {
+        for (const m of livePage.slice) {
           const tr = document.createElement('tr');
           tr.className = 'clickable-row';
           const tc = m.untimed ? 'Untimed' : `${Math.round(m.initial_ms / 60000)}+${Math.round(m.increment_ms / 1000)}`;
@@ -446,14 +506,16 @@ with httpx.Client(timeout=35.0) as client:
           liveBody.appendChild(tr);
         }
       }
+      renderPagination('live-matches-pagination', 'live', livePage);
 
       // Recent Results Table (Home)
       const recBody = document.getElementById('recent-matches-tbody');
       recBody.innerHTML = '';
+      const recPage = paginate(completedMatches, 'recent', 6);
       if (!completedMatches.length) {
         recBody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
       } else {
-        for (const m of completedMatches.slice(0, 10)) {
+        for (const m of recPage.slice) {
           const tr = document.createElement('tr');
           tr.className = 'clickable-row';
           const roundTag = m.metadata && m.metadata.round ? m.metadata.round : '-';
@@ -469,6 +531,7 @@ with httpx.Client(timeout=35.0) as client:
           recBody.appendChild(tr);
         }
       }
+      renderPagination('recent-matches-pagination', 'recent', recPage);
 
       // Home Top Standings
       const homeSt = document.getElementById('home-standings-tbody');
@@ -491,13 +554,14 @@ with httpx.Client(timeout=35.0) as client:
       // Full Standings
       const stBody = document.getElementById('standings-tbody');
       stBody.innerHTML = '';
+      const stPage = paginate(standings, 'standings', 10);
       if (!standings.length) {
         stBody.innerHTML = '<tr><td colspan="8" style="color:var(--text-muted);text-align:center;">No completed matches yet.</td></tr>';
       } else {
-        standings.forEach((s, idx) => {
+        stPage.slice.forEach((s, idx) => {
           const tr = document.createElement('tr');
           tr.innerHTML = `
-            <td>${idx + 1}</td>
+            <td>${stPage.startIdx + idx + 1}</td>
             <td><strong>${s.player_name}</strong></td>
             <td>${s.played}</td>
             <td>${s.wins}</td>
@@ -509,14 +573,16 @@ with httpx.Client(timeout=35.0) as client:
           stBody.appendChild(tr);
         });
       }
+      renderPagination('standings-pagination', 'standings', stPage);
 
       // Results Log
       const resBody = document.getElementById('results-tbody');
       resBody.innerHTML = '';
+      const resPage = paginate(results, 'results', 10);
       if (!results.length) {
         resBody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">No results logged yet.</td></tr>';
       } else {
-        for (const r of results) {
+        for (const r of resPage.slice) {
           const tr = document.createElement('tr');
           tr.className = 'clickable-row';
           tr.onclick = () => navigateToMatch(r.match_id);
@@ -534,14 +600,16 @@ with httpx.Client(timeout=35.0) as client:
           resBody.appendChild(tr);
         }
       }
+      renderPagination('results-pagination', 'results', resPage);
 
       // Registered Teams Table (clickable to view team matches)
       const teamsBody = document.getElementById('teams-tbody');
       teamsBody.innerHTML = '';
+      const teamsPage = paginate(teams, 'teams', 10);
       if (!teams.length) {
         teamsBody.innerHTML = '<tr><td colspan="2" style="color:var(--text-muted);text-align:center;">No teams registered yet.</td></tr>';
       } else {
-        for (const t of teams) {
+        for (const t of teamsPage.slice) {
           const tr = document.createElement('tr');
           tr.className = 'clickable-row';
           tr.innerHTML = `
@@ -552,6 +620,7 @@ with httpx.Client(timeout=35.0) as client:
           teamsBody.appendChild(tr);
         }
       }
+      renderPagination('teams-pagination', 'teams', teamsPage);
 
       // Admin Dropdowns & Credentials Sheet
       if (!document.getElementById('admin-panel').classList.contains('hidden')) {
@@ -566,59 +635,77 @@ with httpx.Client(timeout=35.0) as client:
         if (prevW) wSel.value = prevW;
         if (prevB) bSel.value = prevB;
 
-        const creds = await ApiClient.listAdminMatches(getAdminKey());
         const admBody = document.getElementById('admin-matches-tbody');
-        admBody.innerHTML = '';
-        if (!creds.length) {
-          admBody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">No matches created yet.</td></tr>';
-        } else {
-          for (const c of creds) {
-            const tr = document.createElement('tr');
-            const wPass = c.white_passcode ? `<span class="code-chip" data-copy="${c.white_passcode}">${c.white_passcode}</span>` : '<small>Open</small>';
-            const bPass = c.black_passcode ? `<span class="code-chip" data-copy="${c.black_passcode}">${c.black_passcode}</span>` : '<small>Open</small>';
-            const statusTag = c.is_deleted ? '<span class="tag">archived</span>' : `<span class="tag">${c.status}</span>`;
-            const actionBtn = c.is_deleted
-              ? '<button class="btn btn-sm btn-restore">Restore</button>'
-              : '<button class="btn btn-sm btn-danger btn-del">Archive</button>';
-            tr.innerHTML = `
-              <td><span class="mono">${c.match_id}</span><br/><small style="color:var(--text-muted)">${c.round || ''}</small></td>
-              <td>${c.white_name || 'Open'}<br/>${wPass}</td>
-              <td>${c.black_name || 'Open'}<br/>${bPass}</td>
-              <td>${statusTag}</td>
-              <td style="display:flex;gap:6px;">
-                <button class="btn btn-sm btn-primary btn-watch">Watch</button>
-                ${actionBtn}
-              </td>
-            `;
-            tr.querySelectorAll('.code-chip').forEach((chip) => {
-              chip.onclick = () => copyText(chip.dataset.copy, `Copied ${chip.dataset.copy}`);
-            });
-            tr.querySelector('.btn-watch').onclick = () => navigateToMatch(c.match_id);
-            if (c.is_deleted) {
-              tr.querySelector('.btn-restore').onclick = async () => {
-                try {
-                  await ApiClient.restoreMatch(c.match_id, getAdminKey());
-                  showToast(`Restored ${c.match_id}`, 'success');
-                  refreshData();
-                } catch (err) {
-                  showToast(err.message, 'error');
-                }
-              };
-            } else {
-              tr.querySelector('.btn-del').onclick = async () => {
-                const ok = await showConfirm('Archive Match', `Soft-delete match ${c.match_id}? (You can restore it later.)`);
-                if (!ok) return;
-                try {
-                  await ApiClient.deleteMatch(c.match_id, getAdminKey());
-                  showToast(`Archived ${c.match_id}`, 'success');
-                  refreshData();
-                } catch (err) {
-                  showToast(err.message, 'error');
-                }
-              };
+        try {
+          const creds = await ApiClient.listAdminMatches(getAdminKey());
+          const searchQ = (document.getElementById('admin-match-search')?.value || '').trim().toLowerCase();
+          const statusFilter = document.getElementById('admin-match-filter')?.value || 'all';
+          const filteredCreds = creds.filter((c) => {
+            if (statusFilter === 'archived' && !c.is_deleted) return false;
+            if (statusFilter !== 'all' && statusFilter !== 'archived' && (c.is_deleted || c.status !== statusFilter)) return false;
+            if (searchQ) {
+              const hay = `${c.match_id} ${c.round || ''} ${c.white_name || ''} ${c.black_name || ''}`.toLowerCase();
+              if (!hay.includes(searchQ)) return false;
             }
-            admBody.appendChild(tr);
+            return true;
+          });
+          const admPage = paginate(filteredCreds, 'adminMatches', 8);
+          admBody.innerHTML = '';
+          if (!filteredCreds.length) {
+            admBody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">No matches match this filter.</td></tr>';
+          } else {
+            for (const c of admPage.slice) {
+              const tr = document.createElement('tr');
+              const wPass = c.white_passcode ? `<span class="code-chip" data-copy="${c.white_passcode}">${c.white_passcode}</span>` : '<small style="color:var(--text-muted);">Open</small>';
+              const bPass = c.black_passcode ? `<span class="code-chip" data-copy="${c.black_passcode}">${c.black_passcode}</span>` : '<small style="color:var(--text-muted);">Open</small>';
+              const statusTag = c.is_deleted ? '<span class="tag">archived</span>' : `<span class="tag ${c.status === 'active' ? 'tag-live' : c.status === 'waiting' ? 'tag-wait' : ''}">${c.status}</span>`;
+              const actionBtn = c.is_deleted
+                ? '<button class="btn btn-sm btn-restore">Restore</button>'
+                : '<button class="btn btn-sm btn-danger btn-del">Archive</button>';
+              tr.innerHTML = `
+                <td><span class="mono">${c.match_id}</span><br/><small style="color:var(--text-muted)">${c.round || '-'}</small></td>
+                <td><strong>${c.white_name || 'Open'}</strong><br/>${wPass}</td>
+                <td><strong>${c.black_name || 'Open'}</strong><br/>${bPass}</td>
+                <td>${statusTag}</td>
+                <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button class="btn btn-sm btn-primary btn-watch">Watch</button>
+                  ${actionBtn}
+                </td>
+              `;
+              tr.querySelectorAll('.code-chip').forEach((chip) => {
+                chip.onclick = () => copyText(chip.dataset.copy, `Copied ${chip.dataset.copy}`);
+              });
+              tr.querySelector('.btn-watch').onclick = () => navigateToMatch(c.match_id);
+              if (c.is_deleted) {
+                tr.querySelector('.btn-restore').onclick = async () => {
+                  try {
+                    await ApiClient.restoreMatch(c.match_id, getAdminKey());
+                    showToast(`Restored ${c.match_id}`, 'success');
+                    refreshData();
+                  } catch (err) {
+                    showToast(err.message, 'error');
+                  }
+                };
+              } else {
+                tr.querySelector('.btn-del').onclick = async () => {
+                  const ok = await showConfirm('Archive Match', `Soft-delete match ${c.match_id}? (You can restore it later.)`);
+                  if (!ok) return;
+                  try {
+                    await ApiClient.deleteMatch(c.match_id, getAdminKey());
+                    showToast(`Archived ${c.match_id}`, 'success');
+                    refreshData();
+                  } catch (err) {
+                    showToast(err.message, 'error');
+                  }
+                };
+              }
+              admBody.appendChild(tr);
+            }
           }
+          renderPagination('admin-matches-pagination', 'adminMatches', admPage);
+        } catch (adminErr) {
+          admBody.innerHTML = `<tr><td colspan="5" style="color:var(--danger);text-align:center;">Failed to load credentials: ${adminErr.message}</td></tr>`;
+          renderPagination('admin-matches-pagination', 'adminMatches', { totalPages: 1 });
         }
 
         // Admin Team Management & Knockout Checkboxes
@@ -641,56 +728,67 @@ with httpx.Client(timeout=35.0) as client:
         koList.innerHTML = '';
 
         for (const t of allTeams) {
-          const tr = document.createElement('tr');
-          const stTag = t.is_deleted ? '<span class="tag">archived</span>' : '<span class="tag tag-live">active</span>';
-          const toggleBtn = t.is_deleted
-            ? '<button class="btn btn-sm btn-restore-team">Restore</button>'
-            : '<button class="btn btn-sm btn-danger btn-del-team">Archive</button>';
-          tr.innerHTML = `
-            <td><strong>${t.team_name}</strong></td>
-            <td class="mono">${t.team_id}</td>
-            <td>${stTag}</td>
-            <td style="display:flex;gap:6px;">
-              <button class="btn btn-sm btn-rot">Regen Key</button>
-              ${toggleBtn}
-            </td>
-          `;
-          tr.querySelector('.btn-rot').onclick = async () => {
-            const ok = await showConfirm('Regenerate Team Key', `Invalidate old key and issue a new team_key for ${t.team_name}?`);
-            if (!ok) return;
-            try {
-              const res = await ApiClient.rotateTeamKey(t.team_id, getAdminKey());
-              const box = document.getElementById('admin-team-key-box');
-              box.classList.remove('hidden');
-              box.innerHTML = `New key for <strong>${res.team_name}</strong>: <span class="code-chip" id="cp-rot-key">${res.team_key}</span>`;
-              document.getElementById('cp-rot-key').onclick = () => copyText(res.team_key, 'New Team Key copied');
-              showToast(`Key regenerated for ${t.team_name}`, 'success');
-            } catch (err) {
-              showToast(err.message, 'error');
-            }
-          };
-          if (t.is_deleted) {
-            tr.querySelector('.btn-restore-team').onclick = async () => {
-              await ApiClient.restoreTeam(t.team_id, getAdminKey());
-              showToast(`Restored ${t.team_name}`, 'success');
-              refreshData();
-            };
-          } else {
-            tr.querySelector('.btn-del-team').onclick = async () => {
-              const ok = await showConfirm('Archive Team', `Disable and archive ${t.team_name}?`);
-              if (!ok) return;
-              await ApiClient.softDeleteTeam(t.team_id, getAdminKey());
-              showToast(`Archived ${t.team_name}`, 'success');
-              refreshData();
-            };
+          if (!t.is_deleted) {
             const lbl = document.createElement('label');
             lbl.className = 'checkbox-row';
             lbl.style.margin = '0';
             lbl.innerHTML = `<input type="checkbox" value="${t.team_id}" ${prevChecked.has(t.team_id) ? 'checked' : ''} /> <span>${t.team_name} (${t.team_id})</span>`;
             koList.appendChild(lbl);
           }
-          admTeamsBody.appendChild(tr);
         }
+
+        const admTeamsPage = paginate(allTeams, 'adminTeams', 8);
+        if (!allTeams.length) {
+          admTeamsBody.innerHTML = '<tr><td colspan="4" style="color:var(--text-muted);text-align:center;">No teams registered yet.</td></tr>';
+        } else {
+          for (const t of admTeamsPage.slice) {
+            const tr = document.createElement('tr');
+            const stTag = t.is_deleted ? '<span class="tag">archived</span>' : '<span class="tag tag-live">active</span>';
+            const toggleBtn = t.is_deleted
+              ? '<button class="btn btn-sm btn-restore-team">Restore</button>'
+              : '<button class="btn btn-sm btn-danger btn-del-team">Archive</button>';
+            tr.innerHTML = `
+              <td><strong>${t.team_name}</strong></td>
+              <td class="mono">${t.team_id}</td>
+              <td>${stTag}</td>
+              <td style="display:flex;gap:6px;">
+                <button class="btn btn-sm btn-rot">Regen Key</button>
+                ${toggleBtn}
+              </td>
+            `;
+            tr.querySelector('.btn-rot').onclick = async () => {
+              const ok = await showConfirm('Regenerate Team Key', `Invalidate old key and issue a new team_key for ${t.team_name}?`);
+              if (!ok) return;
+              try {
+                const res = await ApiClient.rotateTeamKey(t.team_id, getAdminKey());
+                const box = document.getElementById('admin-team-key-box');
+                box.classList.remove('hidden');
+                box.innerHTML = `New key for <strong>${res.team_name}</strong>: <span class="code-chip" id="cp-rot-key">${res.team_key}</span>`;
+                document.getElementById('cp-rot-key').onclick = () => copyText(res.team_key, 'New Team Key copied');
+                showToast(`Key regenerated for ${t.team_name}`, 'success');
+              } catch (err) {
+                showToast(err.message, 'error');
+              }
+            };
+            if (t.is_deleted) {
+              tr.querySelector('.btn-restore-team').onclick = async () => {
+                await ApiClient.restoreTeam(t.team_id, getAdminKey());
+                showToast(`Restored ${t.team_name}`, 'success');
+                refreshData();
+              };
+            } else {
+              tr.querySelector('.btn-del-team').onclick = async () => {
+                const ok = await showConfirm('Archive Team', `Disable and archive ${t.team_name}?`);
+                if (!ok) return;
+                await ApiClient.softDeleteTeam(t.team_id, getAdminKey());
+                showToast(`Archived ${t.team_name}`, 'success');
+                refreshData();
+              };
+            }
+            admTeamsBody.appendChild(tr);
+          }
+        }
+        renderPagination('admin-teams-pagination', 'adminTeams', admTeamsPage);
       }
     } catch (err) {
       console.error('Data refresh error:', err);
@@ -1227,6 +1325,51 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
     setAdminKey('');
     checkAdminAuth();
   };
+
+  // Admin sub-tabs & filters
+  document.querySelectorAll('.admin-subtab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.admin-subtab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const target = btn.dataset.adminTab;
+      document.querySelectorAll('.admin-tab-pane').forEach((pane) => pane.classList.add('hidden'));
+      const activePane = document.getElementById(`admin-tab-${target}`);
+      if (activePane) activePane.classList.remove('hidden');
+      refreshData();
+    });
+  });
+
+  const btnRefreshAdm = document.getElementById('btn-refresh-admin-matches');
+  if (btnRefreshAdm) btnRefreshAdm.onclick = () => refreshData();
+
+  const admSearchEl = document.getElementById('admin-match-search');
+  if (admSearchEl) {
+    admSearchEl.addEventListener('input', () => {
+      pageState.adminMatches = 1;
+      refreshData();
+    });
+  }
+
+  const admFilterEl = document.getElementById('admin-match-filter');
+  if (admFilterEl) {
+    admFilterEl.addEventListener('change', () => {
+      pageState.adminMatches = 1;
+      refreshData();
+    });
+  }
+
+  const btnKoSelectAll = document.getElementById('btn-ko-select-all');
+  if (btnKoSelectAll) {
+    btnKoSelectAll.onclick = () => {
+      document.querySelectorAll('#ko-teams-list input[type="checkbox"]').forEach((cb) => { cb.checked = true; });
+    };
+  }
+  const btnKoClearAll = document.getElementById('btn-ko-clear-all');
+  if (btnKoClearAll) {
+    btnKoClearAll.onclick = () => {
+      document.querySelectorAll('#ko-teams-list input[type="checkbox"]').forEach((cb) => { cb.checked = false; });
+    };
+  }
 
   document.getElementById('btn-clear-all').onclick = async () => {
     const ok = await showConfirm('Clear All Data', 'Delete all matches, standings, and winner logs from local storage?');

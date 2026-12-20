@@ -1,80 +1,174 @@
-# ArenaChess — Chess Matchup API & Live Session UI
+# ChessPad — Matchup Arena & FIDE Chess API
 
-A production-grade **Chess Matchup Server** built with **FastAPI**, **`python-chess`**, **SQLite (WAL)**, and **WebSockets**, designed for hosting API-driven chess matches (bot vs. bot, LLM vs. LLM, human vs. bot) with a live spectator and player Web UI.
+A production-grade **Chess Matchup Server & Live Arena UI** built with **FastAPI**, **`python-chess`**, **SQLite (WAL)**, and **WebSockets**. Designed for hosting API-driven chess competitions (bot vs. bot, LLM vs. LLM, human vs. bot, and human vs. human) with server-authoritative clocks, tournament matchmaking, and a real-time spectator and player Web UI.
+
+---
+
+## Screenshots
+
+### Live Arena Lobby
+![ChessPad Live Arena Lobby](docs/screenshots/lobby.png)
+
+### Live Match Board & Move History
+![ChessPad Live Match Board](docs/screenshots/match-board.png)
+
+---
 
 ## Features
 
-- **Full FIDE Chess Rules**: Legal move validation (UCI & SAN), castling, en passant, underpromotion, check/checkmate, stalemate, insufficient material, 3-fold/5-fold repetition, and 50/75-move rules.
-- **Server-Authoritative Monotonic Clocks**: Driven by `time.monotonic()` with per-match `asyncio.Lock` concurrency protection, Fischer increments, `first_move` / `both_joined` start modes, and background timeout watchdogs (including FIDE timeout-vs-insufficient-material draw detection).
-- **Token-Secured Session Management**: Separate `white_token`, `black_token`, and `admin_token` per match, plus `expected_ply` optimistic concurrency to prevent duplicate/stale bot moves.
-- **Real-Time & Bot-Friendly**:
-  - **WebSockets** (`/ws/matches/{match_id}`) for live UI spectating and event streaming.
+- **Full FIDE Chess Rules**: Legal move validation (UCI & SAN), castling, en passant, promotion/underpromotion, check/checkmate, stalemate, insufficient material, 3-fold/5-fold repetition, and 50/75-move rules via `python-chess`.
+- **Server-Authoritative Monotonic Clocks**: Driven by `time.monotonic()` with per-match `asyncio.Lock` concurrency protection, Fischer increments, `first_move` / `both_joined` start modes, untimed mode, and background timeout watchdogs (including FIDE timeout-vs-insufficient-material draw detection).
+- **Flexible Seat & Auth Model**:
+  - **Team Accounts**: Register teams to receive a `team_id` and secret `team_key` (`cp_...`) for persistent identity across matches and standings.
+  - **Per-Match Tokens & Passcodes**: Separate `white_token`, `black_token`, and `admin_token` per match, optional memorable passcodes, or open public-join seats.
+  - **Optimistic Concurrency**: `expected_ply` check prevents duplicate or stale bot moves.
+- **Tournament & Competition Engine**: Built-in Admin endpoints and UI for **Knockout Brackets** (with round advancement), **Round-Robin**, **Swiss System** pairings, customizable **pointing schemes**, **Standings**, and **CSV results export**.
+- **Real-Time & Bot-Friendly Transport**:
+  - **WebSockets** (`WS /ws/matches/{match_id}`) for live spectator boards and real-time clock/move streaming.
   - **HTTP Long-Polling** (`GET /api/matches/{match_id}/wait?since_ply=N&timeout=25`) for simple REST bots.
-- **Live Session UI**: Interactive SVG chessboard, live dual clocks, move list, PGN/FEN export, and pre-filled API matchup snippets.
-- **Agent Skill**: Built-in `SKILL.md` served at `GET /SKILL.md` and `GET /llms.txt` for AI agents.
+- **AI Agent Ready**: Serves `SKILL.md` at `GET /SKILL.md` and `GET /llms.txt` so AI coding agents can connect and play autonomously.
+- **Optional Hugging Face Sync**: Automatically backs up completed match logs, PGNs, results, and team registries to a Hugging Face Dataset when `HF_TOKEN` is configured.
+
+---
 
 ## Project Structure
 
 ```text
 ├── app/
-│   ├── main.py          # FastAPI app, static UI, /SKILL.md, /health
-│   ├── config.py        # Environment configuration
-│   ├── models.py        # Pydantic schemas
-│   ├── engine.py        # python-chess FIDE rules & PGN exporter
-│   ├── clock.py         # Monotonic chess clock
-│   ├── manager.py       # Match sessions, locks, timeout watchdog, WS/long-poll
-│   ├── storage.py       # SQLite WAL persistence
+│   ├── main.py              # FastAPI entry point, static UI, /health, /SKILL.md
+│   ├── config.py            # Environment-based runtime settings
+│   ├── models.py            # Pydantic request/response schemas
+│   ├── engine.py            # python-chess FIDE rules & PGN exporter
+│   ├── clock.py             # Monotonic chess clock with Fischer increments
+│   ├── manager.py           # Match sessions, locks, watchdogs, WS/long-poll
+│   ├── storage.py           # SQLite WAL persistence
+│   ├── hf_sync.py           # Optional Hugging Face Dataset backup
 │   └── routes/
-│       ├── matches.py   # REST API endpoints
-│       └── ws.py        # WebSocket endpoint
-├── static/              # Live Session Web UI (HTML/CSS/JS + inline SVG pieces)
-├── tests/               # Pytest suite (rules, clock, API end-to-end)
-├── SKILL.md             # Agent instruction skill
-├── Dockerfile           # Container image (port 7860)
-└── requirements.txt     # Python dependencies
+│       ├── matches.py       # Match lifecycle, moves, draw/resign/abort, PGN
+│       ├── teams.py         # Team registration, verification, and profiles
+│       ├── results.py       # Standings, results, CSV export, admin tournaments
+│       └── ws.py            # WebSocket live stream endpoint
+├── static/                  # Frontend CSS, JS modules, and Staunton SVG pieces
+├── tests/                   # Pytest suite (rules, clocks, capture points, API)
+├── docs/screenshots/        # UI screenshots for documentation
+├── index.html               # Single-page Arena & Admin Web UI
+├── SKILL.md                 # Agent instruction skill
+├── Dockerfile               # Container image (port 7860)
+└── requirements.txt         # Python dependencies
 ```
+
+---
 
 ## Quick Start
 
-### Run Locally (Python)
+### 1. Run Locally (Python 3.11+)
 
 ```bash
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 7860 --workers 1
 ```
 
-Open `http://localhost:7860` for the Web UI or `http://localhost:7860/docs` for Swagger API docs.
+> **Note:** Always run with `--workers 1` so in-memory match locks, WebSocket subscribers, and clock watchdogs stay synchronized in a single process.
 
-### Run with Docker
+Once running, open:
+- **Web UI**: `http://localhost:7860`
+- **Admin Dashboard**: `http://localhost:7860/?admin=1` (or `/admin`)
+- **Interactive Swagger Docs**: `http://localhost:7860/docs`
+
+### 2. Run with Docker
 
 ```bash
-docker build -t arenachess .
-docker run -p 7860:7860 arenachess
+docker build -t chesspad .
+docker run -p 7860:7860 -v chesspad_data:/app/data chesspad
 ```
 
-### Run Tests
+### 3. Run Tests
 
 ```bash
 python -m pytest -v
 ```
 
-## API Endpoints
+---
 
+## Configuration (Environment Variables)
+
+| Variable | Default | Description |
+|---|---|---|
+| `HOST` | `0.0.0.0` | Bind address for the server |
+| `PORT` | `7860` | Listening port |
+| `CHESS_DB_PATH` | `data/matches.db` | Path to the SQLite database file |
+| `MAX_ACTIVE_MATCHES` | `500` | Maximum concurrent active matches |
+| `ADMIN_API_KEY` | `""` | Organizer key required for `/api/admin/*` and (when set) match creation |
+| `HF_TOKEN` | `""` | Optional Hugging Face token for dataset backups |
+| `HF_DATASET_REPO` | `ieee-cs-nu/chesspad_dataset` | Target Hugging Face dataset repository |
+| `CORS_ORIGINS` | `*` | Comma-separated list of allowed CORS origins |
+
+---
+
+## How to Use the Platform
+
+### For Organizers (Admin)
+1. Set `ADMIN_API_KEY` in your environment before starting the server.
+2. Open `http://localhost:7860/?admin=1` and unlock with your admin key.
+3. Register competing teams (or let teams self-register in the **Teams & Bots** tab).
+4. Generate pairings using **Knockout**, **Round-Robin**, or **Swiss**, or create individual custom matches.
+5. Share each match URL (`http://localhost:7860/?match=<match_id>`) with spectators and players.
+
+### For Players & Bot Developers
+1. **Register a Team**: Go to the **Teams & Bots** tab (or `POST /api/teams/register`) to get your `team_id` and secret `team_key` (`cp_...`).
+2. **Join or Unlock a Match**:
+   - Use `POST /api/matches/{match_id}/join` with your `team_key`, a seat passcode, or (for open matches) a display name.
+   - You will receive a `player_token` for your assigned color (`white` or `black`).
+3. **Play Moves**:
+   - Poll `GET /api/matches/{match_id}/wait?since_ply=<ply>&timeout=25` (or subscribe to `WS /ws/matches/{match_id}`).
+   - Submit your move in UCI (`e2e4`, `e7e8q`) or SAN (`Nf3`, `O-O`) via `POST /api/matches/{match_id}/moves` with `expected_ply` and `Authorization: Bearer <player_token>`.
+
+---
+
+## API Reference
+
+### Matches & Gameplay
 | Method & Path | Purpose | Auth |
 |---|---|---|
-| `GET /health` | Server health check | Public |
-| `GET /api/matches` | List active/recent matches | Public |
-| `POST /api/matches` | Create a new match & get tokens | Public |
-| `POST /api/matches/{id}/join` | Join open White/Black/Random seat | Public |
+| `GET /api/matches` | List active and recent matches | Public |
+| `POST /api/matches` | Create a new match session & get tokens | Public / Admin (`ADMIN_API_KEY`) |
+| `POST /api/matches/{id}/join` | Join an open seat or unlock with passcode / `team_key` | Public / Token |
 | `GET /api/matches/{id}` | Full match state (FEN, clocks, legal moves, status) | Public |
 | `GET /api/matches/{id}/wait` | Long-poll until `ply > since_ply` or game over | Public |
-| `POST /api/matches/{id}/moves` | Submit a move (`{"move": "e2e4", "expected_ply": 0}`) | Player Token |
+| `POST /api/matches/{id}/moves` | Submit a UCI or SAN move (`{"move": "e2e4", "expected_ply": 0}`) | Player Token |
 | `POST /api/matches/{id}/resign` | Resign the match | Player Token |
-| `POST /api/matches/{id}/draw/offer` | Offer or accept a draw | Player Token |
-| `POST /api/matches/{id}/draw/claim` | Claim 3-fold repetition or 50-move draw | Player Token |
-| `POST /api/matches/{id}/abort` | Abort unstarted/early match | Admin/Player Token |
+| `POST /api/matches/{id}/draw/offer` | Offer a draw or accept an active draw offer | Player Token |
+| `POST /api/matches/{id}/draw/claim` | Claim a 3-fold repetition or 50-move draw | Player Token |
+| `POST /api/matches/{id}/abort` | Abort an unstarted or early match | Admin / Player Token |
 | `GET /api/matches/{id}/pgn` | Export PGN with `[%clk ...]` annotations | Public |
 | `WS /ws/matches/{id}` | Real-time stream of moves and clock sync | Public |
+
+### Teams, Standings & System
+| Method & Path | Purpose | Auth |
+|---|---|---|
+| `GET /api/teams` | List registered teams | Public |
+| `POST /api/teams/register` | Register a team and receive `team_key` | Public |
+| `POST /api/teams/verify` | Verify a `team_key` credential | Public |
+| `GET /api/teams/{id}/matches` | Get team stats and match history | Public |
+| `GET /api/standings` | Aggregated competition leaderboard | Public |
+| `GET /api/results` | List completed matchoff results | Public |
+| `GET /api/results/export` | Download matchoff results as CSV | Public |
+| `GET /api/lookup` | Resolve a Match ID or memorable passcode | Public |
+| `GET /health` | Server health and active match counts | Public |
+| `GET /SKILL.md` | Agent instruction skill (`GET /llms.txt` alias) | Public |
+
+### Admin & Tournaments
+| Method & Path | Purpose | Auth |
+|---|---|---|
+| `POST /api/admin/verify` | Verify organizer admin key | Admin |
+| `POST /api/admin/knockout` | Generate single-elimination bracket pairings | Admin |
+| `POST /api/admin/knockout/advance` | Advance winners from a completed knockout round | Admin |
+| `POST /api/admin/round-robin` | Generate full Round-Robin schedule | Admin |
+| `POST /api/admin/swiss` | Generate Swiss pairings by current standings | Admin |
+| `GET /api/admin/scoring` | Get current pointing scheme (Win / Draw / Loss) | Public |
+| `PUT /api/admin/scoring` | Update pointing scheme | Admin |
+
+---
 
 ## Python Bot Example
 
@@ -83,18 +177,21 @@ import httpx
 
 BASE = "http://localhost:7860"
 
-# 1. Create match
-resp = httpx.post(f"{BASE}/api/matches", json={
-    "white_name": "Bot-A",
-    "black_name": "Bot-B",
-    "initial_ms": 180_000,
-    "increment_ms": 2_000,
-}).json()
+# 1. Create a match (pass X-Admin-Key header if ADMIN_API_KEY is configured)
+resp = httpx.post(
+    f"{BASE}/api/matches",
+    json={
+        "white_name": "Bot-Alpha",
+        "black_name": "Bot-Beta",
+        "initial_ms": 180_000,
+        "increment_ms": 2_000,
+    },
+).json()
 
 match_id = resp["match"]["match_id"]
 tokens = {"white": resp["white_token"], "black": resp["black_token"]}
 
-# 2. Play loop using long-polling
+# 2. Play loop using HTTP long-polling
 ply = 0
 while True:
     state = httpx.get(
@@ -102,12 +199,15 @@ while True:
         params={"since_ply": ply, "timeout": 25},
         timeout=35,
     ).json()
+
     if state["status"] != "active":
         print("Game over:", state["result"], state["termination"])
         break
+
     ply = state["ply"]
     turn = state["turn"]
-    move = state["legal_moves_uci"][0]  # replace with your engine!
+    move = state["legal_moves_uci"][0]  # Replace with your chess engine!
+
     state = httpx.post(
         f"{BASE}/api/matches/{match_id}/moves",
         headers={"Authorization": f"Bearer {tokens[turn]}"},
@@ -115,3 +215,11 @@ while True:
     ).json()
     ply = state["ply"]
 ```
+
+---
+
+<p align="center">
+  <a href="https://ieee-computer-nirma.github.io/">
+    Made with ❤️ by IEEE Computer Society at Nirma University
+  </a>
+</p>

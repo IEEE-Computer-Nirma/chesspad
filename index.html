@@ -14,8 +14,12 @@
     <div class="topbar-left">
       <a href="#" id="nav-home" class="brand">
         <span class="brand-emblem" aria-hidden="true">
-          <svg viewBox="0 0 45 45">
-            <path d="M10.5 39.5h25v-3.1c0-.8-.6-1.4-1.4-1.4H11.9c-.8 0-1.4.6-1.4 1.4v3.1zM13 35c1.5-8.2 9.2-8.4 8.2-18.8 0 0 3.2-2.2 3.8-4.7 0 0 1.3-2.5.4-4-1.5.7-2.6 2.3-2.6 2.3h-2.1s-1.5-2.7-2.7-2.1c-.4 1-.3 2.1.3 3-1 1.4-2.8 3.2-2.8 3.2s-5.7 9.4-5.7 11.4c0 4.2 2.8 3.6 3.7 3.6.9-.6.1-1.9.8-1.9 1.2 0-.6 2.1.4 2.9 1.9.4 2-1.8 4.6-3.7 2.2-1.6 6.7-5.1 6.7-7.8" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="36" height="36" rx="9" fill="#781F32" />
+            <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="8.25" stroke="#F6DFB6" stroke-opacity="0.28" stroke-width="1.5" />
+            <path d="M11 27.5H25.5V25.2C25.5 24.5 24.9 24 24.2 24H12.3C11.6 24 11 24.5 11 25.2V27.5Z" fill="#E8C58E" />
+            <path d="M12.8 23.2C13.3 18.8 16.9 17.1 17.6 14.3C16.1 14.8 14.5 15.8 13.4 16.6C12.6 17.1 11.5 16.8 11.1 15.9C10.8 15.1 11.1 14.1 11.8 13.5L15.6 10.4L15.2 8.2C15.1 7.7 15.6 7.4 16 7.7L18.1 9.1L19.6 7.5C20 7.1 20.6 7.4 20.7 7.9L21 9.7C24.1 10.9 25.8 13.9 25.4 17.8C25.1 20 24.3 21.8 23.8 23.2H12.8Z" fill="#FFFDF9" />
+            <circle cx="15.7" cy="12.2" r="0.95" fill="#781F32" />
           </svg>
         </span>
         <span>ChessPad</span>
@@ -126,6 +130,7 @@
                 <tbody id="live-matches-tbody"></tbody>
               </table>
             </div>
+            <div id="live-matches-pagination" class="pagination-bar hidden"></div>
           </div>
 
           <div class="panel">
@@ -148,6 +153,7 @@
                 <tbody id="recent-matches-tbody"></tbody>
               </table>
             </div>
+            <div id="recent-matches-pagination" class="pagination-bar hidden"></div>
           </div>
         </div>
 
@@ -220,7 +226,7 @@
         <a id="btn-csv-export" href="/api/results/export" class="btn btn-primary" download="matchoff_results.csv">Export Results CSV</a>
       </div>
 
-      <div class="two-col">
+      <div class="two-col two-col-equal">
         <div class="panel">
           <div class="panel-header">
             <h2>Standings</h2>
@@ -242,6 +248,7 @@
               <tbody id="standings-tbody"></tbody>
             </table>
           </div>
+          <div id="standings-pagination" class="pagination-bar hidden"></div>
         </div>
 
         <div class="panel">
@@ -263,6 +270,7 @@
               <tbody id="results-tbody"></tbody>
             </table>
           </div>
+          <div id="results-pagination" class="pagination-bar hidden"></div>
         </div>
       </div>
     </section>
@@ -329,6 +337,7 @@
                 <tbody id="teams-tbody"></tbody>
               </table>
             </div>
+            <div id="teams-pagination" class="pagination-bar hidden"></div>
           </div>
 
           <div id="team-profile-panel" class="panel hidden">
@@ -368,7 +377,7 @@
         </div>
       </div>
 
-      <div class="two-col">
+      <div class="two-col two-col-equal">
         <div class="panel">
           <div class="panel-header">
             <h2>Core Agent Endpoints</h2>
@@ -414,105 +423,42 @@
             <div class="page-eyebrow">Tournament Control</div>
             <h1 class="page-title">Organizer Console</h1>
           </div>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button id="btn-clear-all" class="btn btn-sm btn-danger">Clear All Data</button>
             <button id="btn-admin-logout" class="btn btn-sm">Lock Console</button>
           </div>
         </div>
 
-        <div class="two-col">
+        <div class="admin-subnav" role="tablist" aria-label="Organizer sections">
+          <button type="button" class="admin-subtab active" data-admin-tab="matchoffs">Matchoffs &amp; Credentials</button>
+          <button type="button" class="admin-subtab" data-admin-tab="tournaments">Tournaments &amp; Scoring</button>
+          <button type="button" class="admin-subtab" data-admin-tab="teams">Teams &amp; Keys</button>
+        </div>
+
+        <!-- ADMIN SUB-TAB 1: MATCHOFFS & CREDENTIALS -->
+        <div id="admin-tab-matchoffs" class="admin-tab-pane">
           <div class="panel">
-            <div class="panel-header">
-              <h2>Create Matchoff</h2>
-            </div>
-            <form id="create-match-form">
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
-                <button type="button" class="btn btn-sm preset-btn" data-mins="1" data-inc="0">1+0</button>
-                <button type="button" class="btn btn-sm preset-btn" data-mins="3" data-inc="2">3+2</button>
-                <button type="button" class="btn btn-sm preset-btn active" data-mins="5" data-inc="0">5+0</button>
-                <button type="button" class="btn btn-sm preset-btn" data-mins="5" data-inc="3">5+3</button>
-                <button type="button" class="btn btn-sm preset-btn" data-mins="10" data-inc="0">10+0</button>
-                <button type="button" class="btn btn-sm preset-btn" data-untimed="true">Untimed</button>
-              </div>
-
-              <div class="form-grid">
-                <div class="form-group">
-                  <label for="create-white-team">White Team</label>
-                  <select id="create-white-team"></select>
-                </div>
-                <div class="form-group">
-                  <label for="create-black-team">Black Team</label>
-                  <select id="create-black-team"></select>
-                </div>
-                <div class="form-group">
-                  <label for="create-white">White Custom Name (if Open)</label>
-                  <input id="create-white" class="input" placeholder="Optional" />
-                </div>
-                <div class="form-group">
-                  <label for="create-black">Black Custom Name (if Open)</label>
-                  <input id="create-black" class="input" placeholder="Optional" />
-                </div>
-                <div class="form-group">
-                  <label for="create-white-pass">White Passcode (optional)</label>
-                  <input id="create-white-pass" class="input" placeholder="Auto if named" />
-                </div>
-                <div class="form-group">
-                  <label for="create-black-pass">Black Passcode (optional)</label>
-                  <input id="create-black-pass" class="input" placeholder="Auto if named" />
-                </div>
-                <div class="form-group">
-                  <label for="create-mins">Initial Minutes</label>
-                  <input id="create-mins" type="number" step="0.5" min="0.1" class="input" value="5" />
-                </div>
-                <div class="form-group">
-                  <label for="create-inc">Increment (Seconds)</label>
-                  <input id="create-inc" type="number" step="1" min="0" class="input" value="0" />
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label for="create-round">Round Tag</label>
-                <input id="create-round" class="input" placeholder="e.g. Round 1, Quarterfinal, Final" />
-              </div>
-
-              <div class="form-group">
-                <label for="create-clock-mode">Clock Start Mode</label>
-                <select id="create-clock-mode">
-                  <option value="first_move">Start on First Move</option>
-                  <option value="both_joined">Start When Both Joined</option>
-                </select>
-              </div>
-
-              <label class="checkbox-row">
-                <input id="create-public-join" type="checkbox" />
-                <span>Allow any signed-in team/human to join open seats</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="create-untimed" type="checkbox" />
-                <span>Untimed match</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="create-auto-draw" type="checkbox" />
-                <span>Auto-claim 3-fold repetition &amp; 50-move draws</span>
-              </label>
-
-              <button type="submit" class="btn btn-primary" style="width:100%;">Create Match</button>
-            </form>
-
-            <div id="created-tokens-box" class="hidden" style="margin-top:14px;padding:12px;background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:var(--radius-sm);font-size:0.84rem;"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
+            <div class="panel-header" style="flex-wrap:wrap;">
               <h2>Matchoff Credentials Sheet</h2>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="admin-match-search" class="input input-sm" placeholder="Filter ID, round, or team..." style="width:200px;" />
+                <select id="admin-match-filter" class="input-sm" style="width:auto;">
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="waiting">Waiting</option>
+                  <option value="completed">Completed</option>
+                  <option value="archived">Archived</option>
+                </select>
+                <button type="button" id="btn-refresh-admin-matches" class="btn btn-sm">Refresh</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Match / Round</th>
-                    <th>White</th>
-                    <th>Black</th>
+                    <th>White &amp; Passcode</th>
+                    <th>Black &amp; Passcode</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -520,40 +466,110 @@
                 <tbody id="admin-matches-tbody"></tbody>
               </table>
             </div>
+            <div id="admin-matches-pagination" class="pagination-bar hidden"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Create Matchoff</h2>
+            </div>
+            <form id="create-match-form">
+              <div class="create-match-grid">
+                <div>
+                  <div class="form-section-title">Players &amp; Seats</div>
+                  <div class="form-grid">
+                    <div class="form-group">
+                      <label for="create-white-team">White Team</label>
+                      <select id="create-white-team"></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="create-black-team">Black Team</label>
+                      <select id="create-black-team"></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="create-white">White Custom Name (if Open)</label>
+                      <input id="create-white" class="input" placeholder="Optional" />
+                    </div>
+                    <div class="form-group">
+                      <label for="create-black">Black Custom Name (if Open)</label>
+                      <input id="create-black" class="input" placeholder="Optional" />
+                    </div>
+                    <div class="form-group">
+                      <label for="create-white-pass">White Passcode (optional)</label>
+                      <input id="create-white-pass" class="input" placeholder="Auto if named" />
+                    </div>
+                    <div class="form-group">
+                      <label for="create-black-pass">Black Passcode (optional)</label>
+                      <input id="create-black-pass" class="input" placeholder="Auto if named" />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="form-section-title">Time Control &amp; Rules</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
+                    <button type="button" class="btn btn-sm preset-btn" data-mins="1" data-inc="0">1+0</button>
+                    <button type="button" class="btn btn-sm preset-btn" data-mins="3" data-inc="2">3+2</button>
+                    <button type="button" class="btn btn-sm preset-btn active" data-mins="5" data-inc="0">5+0</button>
+                    <button type="button" class="btn btn-sm preset-btn" data-mins="5" data-inc="3">5+3</button>
+                    <button type="button" class="btn btn-sm preset-btn" data-mins="10" data-inc="0">10+0</button>
+                    <button type="button" class="btn btn-sm preset-btn" data-untimed="true">Untimed</button>
+                  </div>
+
+                  <div class="form-grid">
+                    <div class="form-group">
+                      <label for="create-mins">Initial Minutes</label>
+                      <input id="create-mins" type="number" step="0.5" min="0.1" class="input" value="5" />
+                    </div>
+                    <div class="form-group">
+                      <label for="create-inc">Increment (Seconds)</label>
+                      <input id="create-inc" type="number" step="1" min="0" class="input" value="0" />
+                    </div>
+                    <div class="form-group">
+                      <label for="create-round">Round Tag</label>
+                      <input id="create-round" class="input" placeholder="e.g. Round 1, Quarterfinal" />
+                    </div>
+                    <div class="form-group">
+                      <label for="create-clock-mode">Clock Start Mode</label>
+                      <select id="create-clock-mode">
+                        <option value="first_move">Start on First Move</option>
+                        <option value="both_joined">Start When Both Joined</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label class="checkbox-row">
+                    <input id="create-public-join" type="checkbox" />
+                    <span>Allow any signed-in team/human to join open seats</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input id="create-untimed" type="checkbox" />
+                    <span>Untimed match</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input id="create-auto-draw" type="checkbox" />
+                    <span>Auto-claim 3-fold repetition &amp; 50-move draws</span>
+                  </label>
+                </div>
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                <button type="submit" class="btn btn-primary" style="min-width:180px;">Create Match</button>
+              </div>
+            </form>
+
+            <div id="created-tokens-box" class="hidden" style="margin-top:14px;padding:12px;background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:var(--radius-sm);font-size:0.84rem;"></div>
           </div>
         </div>
 
-        <div class="two-col">
-          <div class="panel">
-            <div class="panel-header">
-              <h2>Team Management</h2>
-            </div>
-            <form id="admin-reg-team-form" style="display:flex;gap:8px;margin-bottom:12px;">
-              <input id="admin-reg-team-name" class="input" placeholder="Register new team name..." required minlength="2" maxlength="40" />
-              <button type="submit" class="btn btn-sm btn-primary">Add Team</button>
-            </form>
-            <div id="admin-team-key-box" class="hidden" style="margin-bottom:12px;padding:10px;background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:var(--radius-sm);font-size:0.84rem;"></div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Team</th>
-                    <th>ID</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="admin-teams-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div>
+        <!-- ADMIN SUB-TAB 2: TOURNAMENTS & SCORING -->
+        <div id="admin-tab-tournaments" class="admin-tab-pane hidden">
+          <div class="two-col two-col-equal">
             <div class="panel">
               <div class="panel-header">
                 <h2>Tournament Matchmaking</h2>
               </div>
-              <form id="admin-knockout-form">
+              <form id="admin-knockout-form" style="display:flex;flex-direction:column;flex:1;">
                 <div class="form-group">
                   <label for="ko-format">Tournament Format</label>
                   <select id="ko-format">
@@ -582,14 +598,20 @@
                   </div>
                 </div>
                 <div class="form-group" id="ko-teams-group">
-                  <label>Select Teams</label>
-                  <div id="ko-teams-list" style="max-height:140px;overflow-y:auto;padding:10px;background:var(--surface-alt);border:1px solid var(--border);border-radius:var(--radius-sm);display:flex;flex-direction:column;gap:4px;"></div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <label>Select Teams</label>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" id="btn-ko-select-all" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;">Select All</button>
+                      <button type="button" id="btn-ko-clear-all" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;">Clear</button>
+                    </div>
+                  </div>
+                  <div id="ko-teams-list" style="max-height:170px;overflow-y:auto;padding:10px;background:var(--surface-alt);border:1px solid var(--border);border-radius:var(--radius-sm);display:flex;flex-direction:column;gap:4px;"></div>
                 </div>
                 <label class="checkbox-row" id="ko-shuffle-row">
                   <input id="ko-shuffle" type="checkbox" checked />
                   <span>Shuffle seeding</span>
                 </label>
-                <button type="submit" class="btn btn-primary" style="width:100%;">Generate Matchups</button>
+                <button type="submit" class="btn btn-primary" style="width:100%;margin-top:auto;">Generate Matchups</button>
               </form>
             </div>
 
@@ -597,8 +619,11 @@
               <div class="panel-header">
                 <h2>Pointing Scheme</h2>
               </div>
-              <form id="admin-scoring-form">
-                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px;">
+              <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:16px;">
+                Configure how match outcomes award points in the live Standings leaderboard and Swiss pairings.
+              </p>
+              <form id="admin-scoring-form" style="display:flex;flex-direction:column;flex:1;">
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:16px;">
                   <div class="form-group" style="margin-bottom:0;">
                     <label for="score-win">Win</label>
                     <input id="score-win" type="number" step="0.5" min="0" class="input" value="1" />
@@ -612,9 +637,37 @@
                     <input id="score-loss" type="number" step="0.5" min="0" class="input" value="0" />
                   </div>
                 </div>
-                <button type="submit" class="btn btn-sm btn-primary" style="width:100%;">Save Pointing Scheme</button>
+                <button type="submit" class="btn btn-primary" style="width:100%;margin-top:auto;">Save Pointing Scheme</button>
               </form>
             </div>
+          </div>
+        </div>
+
+        <!-- ADMIN SUB-TAB 3: TEAMS & KEYS -->
+        <div id="admin-tab-teams" class="admin-tab-pane hidden">
+          <div class="panel">
+            <div class="panel-header" style="flex-wrap:wrap;">
+              <h2>Team Management</h2>
+              <form id="admin-reg-team-form" style="display:flex;gap:8px;align-items:center;">
+                <input id="admin-reg-team-name" class="input input-sm" placeholder="Register new team name..." required minlength="2" maxlength="40" style="width:240px;" />
+                <button type="submit" class="btn btn-sm btn-primary">Add Team</button>
+              </form>
+            </div>
+            <div id="admin-team-key-box" class="hidden" style="margin-bottom:12px;padding:10px;background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:var(--radius-sm);font-size:0.84rem;"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Team</th>
+                    <th>ID</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-teams-tbody"></tbody>
+              </table>
+            </div>
+            <div id="admin-teams-pagination" class="pagination-bar hidden"></div>
           </div>
         </div>
       </div>

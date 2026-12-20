@@ -196,16 +196,15 @@ body.arena-mode .brand:hover {
 }
 
 .brand-emblem {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--cherry);
-  color: var(--ivory);
-  border-radius: 8px;
-  padding: 3px;
-  box-shadow: 0 2px 6px rgba(120, 31, 50, 0.25);
+  background: transparent;
+  border-radius: 9px;
+  padding: 0;
+  box-shadow: 0 2px 8px rgba(120, 31, 50, 0.22);
   flex-shrink: 0;
 }
 
@@ -688,6 +687,102 @@ select:focus {
   grid-template-columns: 1fr 1fr;
   gap: 22px;
   align-items: start;
+}
+
+.two-col-equal {
+  align-items: stretch;
+  margin-bottom: 20px;
+}
+
+.two-col-equal > .panel {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+
+.two-col-equal > .panel > .table-wrap {
+  flex: 1;
+}
+
+/* Pagination Bar */
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pagination-info {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* Admin Organizer Console Sub-Nav & Forms */
+.admin-subnav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-subtab {
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.admin-subtab:hover {
+  color: var(--text-heading);
+  border-color: var(--border-strong);
+}
+
+.admin-subtab.active {
+  background: var(--cherry);
+  color: #FFFFFF;
+  border-color: var(--cherry);
+  box-shadow: 0 2px 6px rgba(120, 31, 50, 0.22);
+}
+
+.create-match-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.form-section-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cherry);
+  margin-bottom: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.input-sm {
+  padding: 6px 10px !important;
+  font-size: 0.82rem !important;
 }
 
 .form-grid {
@@ -1384,6 +1479,7 @@ body.arena-mode .site-footer a:hover {
 
   .lobby-layout,
   .two-col,
+  .create-match-grid,
   .match-layout {
     grid-template-columns: 1fr;
   }
