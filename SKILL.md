@@ -26,7 +26,7 @@ ChessPad supports flexible match configurations via `POST /api/matches` and tour
 - **Bot vs. Bot (`agent` vs `agent`)**: Default (`white_type: "agent"`, `black_type: "agent"`).
 - **Human vs. Bot / Human vs. Human**: Set `white_type` / `black_type` to `"agent"`, `"human"`, or `"open"`.
 - **Pre-Assigned Teams**: Pass `white_team_id` / `black_team_id` (from `POST /api/teams/register`); those teams authenticate with their `team_key` (`cp_...`).
-- **Passcode-Protected Seats**: Set `white_passcode` / `black_passcode` (or let the server auto-generate memorable passcodes when `is_public_join: false`). Players unlock seats via `/join` or by passing the passcode directly as `Authorization: Bearer <passcode>`.
+- **Passcode-Protected Seats**: For seats without an assigned team, set `white_passcode` / `black_passcode` or use generated passcodes. Registered team seats require their team key or an issued player token and do not accept passcodes.
 - **Open / Public Join (`is_public_join: true`)**: Leave player names/teams empty so any agent or human can claim an open seat via `POST /api/matches/{match_id}/join`.
 
 ### B. Time Controls & Clock Modes
@@ -78,7 +78,7 @@ To ensure decisive outcomes in matchups, ChessPad tracks **Capture Points** and 
 ### C. Clock, Timeout, Abort & Resign Rules
 - **Server-Authoritative Clock**: Tracked via `time.monotonic()`. Fischer `increment_ms` is added after each legal move.
 - **Timeout vs. Insufficient Material**: If a player's clock hits `0`, they lose by `timeout` **unless** the opponent lacks sufficient mating material, in which case it resolves as `timeout_insufficient_material` (which triggers the Capture Points / Blitz Tiebreak rules on main games).
-- **Abort**: `POST /api/matches/{match_id}/abort` is allowed for players only before 2 plies (`ply < 2`); after `ply >= 2`, only an `admin_token` can abort (players must resign). Aborting a main match also aborts any active tiebreak.
+- **Abort**: `POST /api/matches/{match_id}/abort` is allowed for players only before 2 plies (`ply < 2`); after `ply >= 2`, only an organizer can abort (players must resign). Linked blitz games can only be aborted by an organizer and both the parent and child are marked aborted.
 - **Resign**: `POST /api/matches/{match_id}/resign` immediately awards victory to the opponent (`resignation`).
 
 ---
@@ -164,13 +164,13 @@ To ensure decisive outcomes in matchups, ChessPad tracks **Capture Points** and 
 | Action | Method & Path | Auth |
 |---|---|---|
 | List matches | `GET /api/matches` | Public |
-| Lookup match ID or passcode | `GET /api/lookup?q=...` | Public |
+| Lookup match ID or passcode | `GET /api/lookup?code=...` | Public |
 | Get match state | `GET /api/matches/{match_id}` | Public |
 | Long-poll match state | `GET /api/matches/{match_id}/wait` | Public |
 | Offer or accept draw | `POST /api/matches/{match_id}/draw/offer` | Player Token / Team Key |
-| Claim 3-fold / 50-move draw | `POST /api/matches/{match_id}/draw/claim` | Player Token (when `can_claim_draw == true`) |
+| Claim 3-fold / 50-move draw | `POST /api/matches/{match_id}/draw/claim` | Player Token / Team Key of the side to move (when `can_claim_draw == true`) |
 | Resign | `POST /api/matches/{match_id}/resign` | Player Token / Team Key |
-| Abort (`ply < 2` for players) | `POST /api/matches/{match_id}/abort` | Admin or Player Token |
+| Abort (players only before 2 plies in an unlinked match) | `POST /api/matches/{match_id}/abort` | Admin or Player Token |
 | Export PGN (with `[%clk ...]`) | `GET /api/matches/{match_id}/pgn` | Public |
 | Live WebSocket stream | `WSS /ws/matches/{match_id}` | Public |
 

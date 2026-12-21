@@ -1,5 +1,12 @@
 // ChessPad UI Controller — Clean Lichess-style layout with Team Accounts & HF Sync
 (function () {
+  // Escape untrusted API values before interpolating into HTML templates.
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character]);
+  }
+
   const viewLive = document.getElementById('view-live');
   const viewStandings = document.getElementById('view-standings');
   const viewTeams = document.getElementById('view-teams');
@@ -183,8 +190,8 @@ with httpx.Client(timeout=35.0) as client:
       btnIn.classList.add('hidden');
       btnOut.classList.remove('hidden');
       homeBox.innerHTML = `
-        <div style="color:var(--text-strong);font-weight:600;margin-bottom:4px;">${team.team_name}</div>
-        <div class="mono" style="font-size:0.8rem;margin-bottom:10px;">ID: ${team.team_id}</div>
+        <div style="color:var(--text-strong);font-weight:600;margin-bottom:4px;">${escapeHtml(team.team_name)}</div>
+        <div class="mono" style="font-size:0.8rem;margin-bottom:10px;">ID: ${escapeHtml(team.team_id)}</div>
         <div style="display:flex;gap:6px;">
           <button id="btn-home-copy-key" class="btn btn-sm">Copy Team Key</button>
           <button id="btn-home-teams-tab" class="btn btn-sm">Teams</button>
@@ -460,9 +467,9 @@ with httpx.Client(timeout=35.0) as client:
           const tr = document.createElement('tr');
           tr.innerHTML = `
             <td class="mono">${m.match_id}</td>
-            <td>${roundTag}</td>
+            <td>${escapeHtml(roundTag)}</td>
             <td><strong>${isWhite ? 'White' : 'Black'}</strong></td>
-            <td>${opp}</td>
+            <td>${escapeHtml(opp)}</td>
             <td><span class="tag tag-live">${m.status}</span></td>
             <td style="display:flex;gap:6px;">
               <button class="btn btn-sm btn-primary btn-enter">Enter Room</button>
@@ -495,9 +502,9 @@ with httpx.Client(timeout=35.0) as client:
           const tagCls = m.status === 'active' ? 'tag-live' : 'tag-wait';
           tr.innerHTML = `
             <td class="mono">${m.match_id}</td>
-            <td>${roundTag}</td>
-            <td>${m.white.name || '<em>Open</em>'}</td>
-            <td>${m.black.name || '<em>Open</em>'}</td>
+            <td>${escapeHtml(roundTag)}</td>
+            <td>${m.white.name ? escapeHtml(m.white.name) : '<em>Open</em>'}</td>
+            <td>${m.black.name ? escapeHtml(m.black.name) : '<em>Open</em>'}</td>
             <td>${tc}</td>
             <td>${m.ply}</td>
             <td><span class="tag ${tagCls}">${m.status}</span></td>
@@ -521,11 +528,11 @@ with httpx.Client(timeout=35.0) as client:
           const roundTag = m.metadata && m.metadata.round ? m.metadata.round : '-';
           tr.innerHTML = `
             <td class="mono">${m.match_id}</td>
-            <td>${roundTag}</td>
-            <td>${m.white.name || 'White'}</td>
-            <td>${m.black.name || 'Black'}</td>
+            <td>${escapeHtml(roundTag)}</td>
+            <td>${escapeHtml(m.white.name || 'White')}</td>
+            <td>${escapeHtml(m.black.name || 'Black')}</td>
             <td>${m.result}</td>
-            <td style="color:var(--text-strong);font-weight:600;">${m.winner_name || '-'}</td>
+            <td style="color:var(--text-strong);font-weight:600;">${escapeHtml(m.winner_name || '-')}</td>
           `;
           tr.onclick = () => navigateToMatch(m.match_id);
           recBody.appendChild(tr);
@@ -543,7 +550,7 @@ with httpx.Client(timeout=35.0) as client:
           const tr = document.createElement('tr');
           tr.innerHTML = `
             <td>${idx + 1}</td>
-            <td><strong>${s.player_name}</strong></td>
+            <td><strong>${escapeHtml(s.player_name)}</strong></td>
             <td>${s.wins}-${s.draws}-${s.losses}</td>
             <td><strong>${s.points}</strong></td>
           `;
@@ -562,7 +569,7 @@ with httpx.Client(timeout=35.0) as client:
           const tr = document.createElement('tr');
           tr.innerHTML = `
             <td>${stPage.startIdx + idx + 1}</td>
-            <td><strong>${s.player_name}</strong></td>
+            <td><strong>${escapeHtml(s.player_name)}</strong></td>
             <td>${s.played}</td>
             <td>${s.wins}</td>
             <td>${s.draws}</td>
@@ -588,10 +595,10 @@ with httpx.Client(timeout=35.0) as client:
           tr.onclick = () => navigateToMatch(r.match_id);
           tr.innerHTML = `
             <td class="mono">${r.match_id}</td>
-            <td>${r.round || '-'}</td>
-            <td>${r.white_name} vs ${r.black_name}</td>
-            <td><strong>${r.winner_name || r.result}</strong></td>
-            <td>${r.result} (${r.termination || ''})</td>
+            <td>${escapeHtml(r.round || '-')}</td>
+            <td>${escapeHtml(r.white_name)} vs ${escapeHtml(r.black_name)}</td>
+            <td><strong>${escapeHtml(r.winner_name || r.result)}</strong></td>
+            <td>${r.result} (${escapeHtml(r.termination || '')})</td>
             <td>
               <button type="button" class="btn btn-sm btn-primary" data-replay="${r.match_id}">Replay</button>
               <a href="${ApiClient.baseUrl}/api/matches/${r.match_id}/pgn" target="_blank" class="btn btn-sm" onclick="event.stopPropagation()">PGN</a>
@@ -613,8 +620,8 @@ with httpx.Client(timeout=35.0) as client:
           const tr = document.createElement('tr');
           tr.className = 'clickable-row';
           tr.innerHTML = `
-            <td><strong>${t.team_name}</strong></td>
-            <td class="mono">${t.team_id}</td>
+            <td><strong>${escapeHtml(t.team_name)}</strong></td>
+            <td class="mono">${escapeHtml(t.team_id)}</td>
           `;
           tr.onclick = () => openTeamProfile(t.team_id);
           teamsBody.appendChild(tr);
@@ -629,7 +636,7 @@ with httpx.Client(timeout=35.0) as client:
         const prevW = wSel.value;
         const prevB = bSel.value;
         const optsHtml = `<option value="">-- Open / Custom --</option>` +
-          teams.map((t) => `<option value="${t.team_id}">${t.team_name} (${t.team_id})</option>`).join('');
+          teams.map((t) => `<option value="${escapeHtml(t.team_id)}">${escapeHtml(t.team_name)} (${escapeHtml(t.team_id)})</option>`).join('');
         wSel.innerHTML = optsHtml;
         bSel.innerHTML = optsHtml;
         if (prevW) wSel.value = prevW;
@@ -656,16 +663,16 @@ with httpx.Client(timeout=35.0) as client:
           } else {
             for (const c of admPage.slice) {
               const tr = document.createElement('tr');
-              const wPass = c.white_passcode ? `<span class="code-chip" data-copy="${c.white_passcode}">${c.white_passcode}</span>` : '<small style="color:var(--text-muted);">Open</small>';
-              const bPass = c.black_passcode ? `<span class="code-chip" data-copy="${c.black_passcode}">${c.black_passcode}</span>` : '<small style="color:var(--text-muted);">Open</small>';
+              const wPass = c.white_passcode ? `<span class="code-chip" data-copy="${escapeHtml(c.white_passcode)}">${escapeHtml(c.white_passcode)}</span>` : '<small style="color:var(--text-muted);">Open</small>';
+              const bPass = c.black_passcode ? `<span class="code-chip" data-copy="${escapeHtml(c.black_passcode)}">${escapeHtml(c.black_passcode)}</span>` : '<small style="color:var(--text-muted);">Open</small>';
               const statusTag = c.is_deleted ? '<span class="tag">archived</span>' : `<span class="tag ${c.status === 'active' ? 'tag-live' : c.status === 'waiting' ? 'tag-wait' : ''}">${c.status}</span>`;
               const actionBtn = c.is_deleted
                 ? '<button class="btn btn-sm btn-restore">Restore</button>'
                 : '<button class="btn btn-sm btn-danger btn-del">Archive</button>';
               tr.innerHTML = `
-                <td><span class="mono">${c.match_id}</span><br/><small style="color:var(--text-muted)">${c.round || '-'}</small></td>
-                <td><strong>${c.white_name || 'Open'}</strong><br/>${wPass}</td>
-                <td><strong>${c.black_name || 'Open'}</strong><br/>${bPass}</td>
+                <td><span class="mono">${c.match_id}</span><br/><small style="color:var(--text-muted)">${escapeHtml(c.round || '-')}</small></td>
+                <td><strong>${escapeHtml(c.white_name || 'Open')}</strong><br/>${wPass}</td>
+                <td><strong>${escapeHtml(c.black_name || 'Open')}</strong><br/>${bPass}</td>
                 <td>${statusTag}</td>
                 <td style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button class="btn btn-sm btn-primary btn-watch">Watch</button>
@@ -704,7 +711,7 @@ with httpx.Client(timeout=35.0) as client:
           }
           renderPagination('admin-matches-pagination', 'adminMatches', admPage);
         } catch (adminErr) {
-          admBody.innerHTML = `<tr><td colspan="5" style="color:var(--danger);text-align:center;">Failed to load credentials: ${adminErr.message}</td></tr>`;
+          admBody.innerHTML = `<tr><td colspan="5" style="color:var(--danger);text-align:center;">Failed to load credentials: ${escapeHtml(adminErr.message)}</td></tr>`;
           renderPagination('admin-matches-pagination', 'adminMatches', { totalPages: 1 });
         }
 
@@ -732,7 +739,7 @@ with httpx.Client(timeout=35.0) as client:
             const lbl = document.createElement('label');
             lbl.className = 'checkbox-row';
             lbl.style.margin = '0';
-            lbl.innerHTML = `<input type="checkbox" value="${t.team_id}" ${prevChecked.has(t.team_id) ? 'checked' : ''} /> <span>${t.team_name} (${t.team_id})</span>`;
+            lbl.innerHTML = `<input type="checkbox" value="${escapeHtml(t.team_id)}" ${prevChecked.has(t.team_id) ? 'checked' : ''} /> <span>${escapeHtml(t.team_name)} (${escapeHtml(t.team_id)})</span>`;
             koList.appendChild(lbl);
           }
         }
@@ -748,8 +755,8 @@ with httpx.Client(timeout=35.0) as client:
               ? '<button class="btn btn-sm btn-restore-team">Restore</button>'
               : '<button class="btn btn-sm btn-danger btn-del-team">Archive</button>';
             tr.innerHTML = `
-              <td><strong>${t.team_name}</strong></td>
-              <td class="mono">${t.team_id}</td>
+              <td><strong>${escapeHtml(t.team_name)}</strong></td>
+              <td class="mono">${escapeHtml(t.team_id)}</td>
               <td>${stTag}</td>
               <td style="display:flex;gap:6px;">
                 <button class="btn btn-sm btn-rot">Regen Key</button>
@@ -763,7 +770,7 @@ with httpx.Client(timeout=35.0) as client:
                 const res = await ApiClient.rotateTeamKey(t.team_id, getAdminKey());
                 const box = document.getElementById('admin-team-key-box');
                 box.classList.remove('hidden');
-                box.innerHTML = `New key for <strong>${res.team_name}</strong>: <span class="code-chip" id="cp-rot-key">${res.team_key}</span>`;
+                box.innerHTML = `New key for <strong>${escapeHtml(res.team_name)}</strong>: <span class="code-chip" id="cp-rot-key">${escapeHtml(res.team_key)}</span>`;
                 document.getElementById('cp-rot-key').onclick = () => copyText(res.team_key, 'New Team Key copied');
                 showToast(`Key regenerated for ${t.team_name}`, 'success');
               } catch (err) {
@@ -830,9 +837,9 @@ with httpx.Client(timeout=35.0) as client:
           tr.className = 'clickable-row';
           tr.innerHTML = `
             <td class="mono">${row.match_id}</td>
-            <td>${row.round}</td>
-            <td>${row.opponent}</td>
-            <td>${row.result}</td>
+            <td>${escapeHtml(row.round)}</td>
+            <td>${escapeHtml(row.opponent)}</td>
+            <td>${escapeHtml(row.result)}</td>
           `;
           tr.onclick = () => navigateToMatch(row.match_id);
           tbody.appendChild(tr);
@@ -1039,13 +1046,13 @@ with httpx.Client(timeout=35.0) as client:
     boardUI.renderFen(displayFen, displayLastMove, isMyTurn, displayInCheck, displayTurn);
 
     const roundBadge = state.metadata && state.metadata.round
-      ? `<span class="tag">${state.metadata.round}</span>`
+      ? `<span class="tag">${escapeHtml(state.metadata.round)}</span>`
       : '';
     const tcBadge = state.clock.untimed
       ? `<span class="tag">Untimed</span>`
       : `<span class="tag">${Math.round(state.clock.initial_ms / 60000)}+${Math.round(state.clock.increment_ms / 1000)}</span>`;
     document.getElementById('broadcast-title').innerHTML =
-      `<span class="mono">${state.match_id}</span>${roundBadge}${tcBadge}<span>${state.white.name || 'Open'} vs ${state.black.name || 'Open'}</span>`;
+      `<span class="mono">${state.match_id}</span>${roundBadge}${tcBadge}<span>${escapeHtml(state.white.name || 'Open')} vs ${escapeHtml(state.black.name || 'Open')}</span>`;
 
     const topSide = flipped ? 'white' : 'black';
     const botSide = flipped ? 'black' : 'white';
@@ -1092,7 +1099,7 @@ with httpx.Client(timeout=35.0) as client:
       const winnerLabel = state.winner_name ? ` — ${state.winner_name}` : '';
       statusText = `${state.result} (${state.termination || state.status})${winnerLabel}`;
     }
-    banner.innerHTML = `<span>${statusText}</span><span class="tag">${state.status}</span>`;
+    banner.innerHTML = `<span>${escapeHtml(statusText)}</span><span class="tag">${state.status}</span>`;
 
     const hasPlayerToken = Boolean(getAnyPlayerToken(state));
     ['btn-undo', 'btn-resign', 'btn-draw-offer', 'btn-draw-claim'].forEach((id) => {
@@ -1116,7 +1123,7 @@ with httpx.Client(timeout=35.0) as client:
     }
     document.getElementById('btn-resign').disabled = !(state.status === 'active' && hasPlayerToken);
     document.getElementById('btn-draw-offer').disabled = !(state.status === 'active' && hasPlayerToken);
-    document.getElementById('btn-draw-claim').disabled = !(state.status === 'active' && hasPlayerToken && state.can_claim_draw);
+    document.getElementById('btn-draw-claim').disabled = !(state.status === 'active' && Boolean(getTokenForSide(state, state.turn)) && state.can_claim_draw);
 
     const activePly = isLiveView ? state.ply : viewingPly;
     document.getElementById('btn-nav-start').disabled = activePly === 0;
@@ -1136,14 +1143,14 @@ with httpx.Client(timeout=35.0) as client:
 
       const wCell = document.createElement('div');
       wCell.className = 'move-cell' + (activePly === w.ply ? ' active-ply' : '');
-      wCell.innerHTML = `<span>${w.san}</span><span class="move-time">${(w.elapsed_ms / 1000).toFixed(1)}s</span>`;
+      wCell.innerHTML = `<span>${escapeHtml(w.san)}</span><span class="move-time">${(w.elapsed_ms / 1000).toFixed(1)}s</span>`;
       wCell.onclick = () => { stopReplay(); viewingPly = w.ply === state.ply ? null : w.ply; applyMatchState(currentState, false); };
       row.appendChild(wCell);
 
       const bCell = document.createElement('div');
       if (b) {
         bCell.className = 'move-cell' + (activePly === b.ply ? ' active-ply' : '');
-        bCell.innerHTML = `<span>${b.san}</span><span class="move-time">${(b.elapsed_ms / 1000).toFixed(1)}s</span>`;
+        bCell.innerHTML = `<span>${escapeHtml(b.san)}</span><span class="move-time">${(b.elapsed_ms / 1000).toFixed(1)}s</span>`;
         bCell.onclick = () => { stopReplay(); viewingPly = b.ply === state.ply ? null : b.ply; applyMatchState(currentState, false); };
       }
       row.appendChild(bCell);
@@ -1176,9 +1183,9 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       const box = document.getElementById('reg-team-result');
       box.classList.remove('hidden');
       box.innerHTML = `
-        <div style="font-weight:600;color:var(--text-strong);margin-bottom:6px;">Team Created: ${res.team_name}</div>
-        <div style="margin-bottom:4px;">Team ID: <span class="code-chip" id="cp-tid">${res.team_id}</span></div>
-        <div style="margin-bottom:8px;">Team Key: <span class="code-chip" id="cp-tkey">${res.team_key}</span></div>
+        <div style="font-weight:600;color:var(--text-strong);margin-bottom:6px;">Team Created: ${escapeHtml(res.team_name)}</div>
+        <div style="margin-bottom:4px;">Team ID: <span class="code-chip" id="cp-tid">${escapeHtml(res.team_id)}</span></div>
+        <div style="margin-bottom:8px;">Team Key: <span class="code-chip" id="cp-tkey">${escapeHtml(res.team_key)}</span></div>
         <div style="font-size:0.78rem;color:var(--text-muted);">Save your Team Key! Give it to your agent or use it to sign in.</div>
       `;
       document.getElementById('cp-tid').onclick = () => copyText(res.team_id, 'Team ID copied');
@@ -1429,9 +1436,9 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       out.classList.remove('hidden');
       out.innerHTML = `
         <div>Match: <span class="mono">${res.match.match_id}</span></div>
-        <div style="margin:4px 0;">Watch: <a href="${watchUrl}" target="_blank">${watchUrl}</a></div>
-        ${res.white_passcode ? `<div>White Passcode: <span class="code-chip" id="cp-w">${res.white_passcode}</span></div>` : ''}
-        ${res.black_passcode ? `<div>Black Passcode: <span class="code-chip" id="cp-b">${res.black_passcode}</span></div>` : ''}
+        <div style="margin:4px 0;">Watch: <a href="${escapeHtml(watchUrl)}" target="_blank">${escapeHtml(watchUrl)}</a></div>
+        ${res.white_passcode ? `<div>White Passcode: <span class="code-chip" id="cp-w">${escapeHtml(res.white_passcode)}</span></div>` : ''}
+        ${res.black_passcode ? `<div>Black Passcode: <span class="code-chip" id="cp-b">${escapeHtml(res.black_passcode)}</span></div>` : ''}
         <div style="margin-top:8px;"><button type="button" class="btn btn-sm btn-primary" id="btn-open-created">Open Match</button></div>
       `;
       if (res.white_passcode) document.getElementById('cp-w').onclick = () => copyText(res.white_passcode, 'White passcode copied');
@@ -1514,7 +1521,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       document.getElementById('admin-reg-team-name').value = '';
       const box = document.getElementById('admin-team-key-box');
       box.classList.remove('hidden');
-      box.innerHTML = `Created <strong>${res.team_name}</strong> (${res.team_id}) — Key: <span class="code-chip" id="cp-adm-tkey">${res.team_key}</span>`;
+      box.innerHTML = `Created <strong>${escapeHtml(res.team_name)}</strong> (${escapeHtml(res.team_id)}) — Key: <span class="code-chip" id="cp-adm-tkey">${escapeHtml(res.team_key)}</span>`;
       document.getElementById('cp-adm-tkey').onclick = () => copyText(res.team_key, 'Team Key copied');
       showToast(`Added team ${res.team_name}`, 'success');
       refreshData();
@@ -1640,7 +1647,7 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
 
   document.getElementById('btn-draw-claim').onclick = async () => {
     if (!currentState) return;
-    const token = getAnyPlayerToken(currentState);
+    const token = getTokenForSide(currentState, currentState.turn);
     if (!token) return;
     try {
       applyMatchState(await ApiClient.claimDraw(currentState.match_id, token), false);

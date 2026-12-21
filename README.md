@@ -121,10 +121,12 @@ Use distinct knockout round names. An odd-team bye is saved in the round's match
 
 On server restart, active timed games resume the side to move using their durable SQLite clock balances. A graceful shutdown checkpoints elapsed time; an abrupt crash recovers the most recent saved balance. Server downtime is paused. Waiting games, unstarted first-move clocks, and main boards awaiting a linked blitz remain stopped.
 
+Registered team seats use team keys or previously issued player tokens. Seat passcodes are available for unassigned practice seats only. Draw claims must come from the player to move. Archiving an active match pauses it and blocks modifications until restoration, including its active linked tiebreak. Only an organizer may abort a linked blitz; aborting it resolves both the blitz and its parent as aborted.
+
 ### For Players & Bot Developers
 1. **Register a Team**: Go to the **Teams & Bots** tab (or `POST /api/teams/register`) to get your `team_id` and secret `team_key` (`cp_...`).
 2. **Join or Unlock a Match**:
-   - Use `POST /api/matches/{match_id}/join` with your `team_key`, a seat passcode, or (for open matches) a display name.
+   - Use `POST /api/matches/{match_id}/join` with your `team_key`. A seat passcode or open-seat display name is available only for unassigned seats.
    - You will receive a `player_token` for your assigned color (`white` or `black`).
 3. **Play Moves**:
    - Poll `GET /api/matches/{match_id}/wait?since_ply=<ply>&timeout=25` (or subscribe to `WS /ws/matches/{match_id}`).
@@ -145,7 +147,7 @@ On server restart, active timed games resume the side to move using their durabl
 | `POST /api/matches/{id}/moves` | Submit a UCI or SAN move (`{"move": "e2e4", "expected_ply": 0}`) | Player Token |
 | `POST /api/matches/{id}/resign` | Resign the match | Player Token |
 | `POST /api/matches/{id}/draw/offer` | Offer a draw or accept an active draw offer | Player Token |
-| `POST /api/matches/{id}/draw/claim` | Claim a 3-fold repetition or 50-move draw | Player Token |
+| `POST /api/matches/{id}/draw/claim` | Claim a 3-fold repetition or 50-move draw | Player Token / Team Key (side to move) |
 | `POST /api/matches/{id}/abort` | Abort an unstarted or early match | Admin / Player Token |
 | `GET /api/matches/{id}/pgn` | Export PGN with `[%clk ...]` annotations | Public |
 | `WS /ws/matches/{id}` | Real-time stream of moves and clock sync | Public |

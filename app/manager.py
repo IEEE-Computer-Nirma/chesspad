@@ -154,8 +154,8 @@ class MatchSession:
         self.black_joined = black_joined
         self.white_token = white_token
         self.black_token = black_token
-        self.white_passcode = white_passcode
-        self.black_passcode = black_passcode
+        self.white_passcode = None if white_team_id else white_passcode
+        self.black_passcode = None if black_team_id else black_passcode
         self.is_public_join = is_public_join
         self.admin_token = admin_token
         self.status = status
@@ -194,11 +194,11 @@ class MatchSession:
             return None
         if self.white_token and secrets.compare_digest(token, self.white_token):
             return "white"
-        if self.white_passcode and secrets.compare_digest(token, self.white_passcode):
+        if not self.white_team_id and self.white_passcode and secrets.compare_digest(token, self.white_passcode):
             return "white"
         if self.black_token and secrets.compare_digest(token, self.black_token):
             return "black"
-        if self.black_passcode and secrets.compare_digest(token, self.black_passcode):
+        if not self.black_team_id and self.black_passcode and secrets.compare_digest(token, self.black_passcode):
             return "black"
         return None
 
@@ -569,15 +569,18 @@ class MatchManager:
         # games. Monotonic timestamps are process-local, so restart from the
         # persisted remaining balances and the reconstructed board's turn.
         for session in restored_sessions:
-            if (
-                session.status == MatchStatus.ACTIVE
-                and not session.deleted_at_iso
-                and not session.clock.untimed
-                and not (session.tiebreak_match_id and not session.is_tiebreak)
-                and (session.clock_start_mode == ClockStartMode.BOTH_JOINED or session.moves)
-            ):
-                session.clock.start(session.engine.turn)
-                self._schedule_timeout(session)
+            self._resume_restored_clock(session)
+
+    def _resume_restored_clock(self, session: MatchSession) -> None:
+        if (
+            session.status == MatchStatus.ACTIVE
+            and not session.deleted_at_iso
+            and not session.clock.untimed
+            and not (session.tiebreak_match_id and not session.is_tiebreak)
+            and (session.clock_start_mode == ClockStartMode.BOTH_JOINED or session.moves)
+        ):
+            session.clock.start(session.engine.turn)
+            self._schedule_timeout(session)
 
     def shutdown(self) -> None:
         for session in self.sessions.values():
@@ -587,6 +590,16 @@ class MatchManager:
                 # saved balances stay frozen and restart resumes the active side.
                 session.clock.stop()
                 self._persist(session)
+
+    def _active_linked_match(self, session: MatchSession) -> Optional[MatchSession]:
+        if session.status not in (MatchStatus.ACTIVE, MatchStatus.WAITING):
+            return None
+        linked = self.sessions.get(session.parent_match_id if session.is_tiebreak else session.tiebreak_match_id)
+        if linked is None or linked.status not in (MatchStatus.ACTIVE, MatchStatus.WAITING):
+            return None
+        if session.is_tiebreak and linked.tiebreak_match_id != session.match_id:
+            return None
+        return linked
 
     async def delete_match(self, match_id: str, token: Optional[str]) -> dict:
         session = self.get_session(match_id)
@@ -598,23 +611,37 @@ class MatchManager:
             raise EngineError("UNAUTHORIZED", "Invalid admin token.", status_code=401)
 
         async with session.lock:
-            self._cancel_timeout(session)
-            session.clock.stop()
-            session.deleted_at_iso = utc_now_iso()
-            for ws in list(session.websockets):
-                try:
-                    await ws.close(code=1000, reason="Match archived")
-                except Exception:
-                    pass
-            session.websockets.clear()
+            now = utc_now_iso()
+            linked = self._active_linked_match(session)
+            sessions = [session] + ([linked] if linked and not linked.deleted_at_iso else [])
+            for item in sessions:
+                self._cancel_timeout(item)
+                item.clock.stop()
+                self._persist(item)
+                item.deleted_at_iso = now
+                self.storage.soft_delete_match(item.match_id, now)
 
-        self.storage.soft_delete_match(match_id, session.deleted_at_iso)
+            for item in sessions:
+                for ws in list(item.websockets):
+                    try:
+                        await ws.close(code=1000, reason="Match archived")
+                    except Exception:
+                        pass
+                item.websockets.clear()
+
         return {"deleted": match_id, "soft": True}
 
     def restore_match(self, match_id: str) -> dict:
         session = self.get_session(match_id)
-        session.deleted_at_iso = None
-        self.storage.restore_match(match_id)
+        if session.deleted_at_iso:
+            linked = self._active_linked_match(session)
+            sessions = [session]
+            if linked and linked.deleted_at_iso == session.deleted_at_iso:
+                sessions.append(linked)
+            for item in sessions:
+                item.deleted_at_iso = None
+                self.storage.restore_match(item.match_id)
+                self._resume_restored_clock(item)
         return {"restored": match_id}
 
     async def clear_all_matches(self, token: Optional[str]) -> dict:
@@ -630,6 +657,7 @@ class MatchManager:
             count += 1
             self._cancel_timeout(session)
             session.clock.stop()
+            self._persist(session)
             session.deleted_at_iso = now
             for ws in list(session.websockets):
                 try:
@@ -1081,9 +1109,9 @@ class MatchManager:
         for s in self.sessions.values():
             if s.is_tiebreak:
                 continue
-            if s.white_passcode and secrets.compare_digest(cleaned, s.white_passcode):
+            if not s.white_team_id and s.white_passcode and secrets.compare_digest(cleaned, s.white_passcode):
                 return {"type": "passcode", "match_id": s.match_id, "side": "white"}
-            if s.black_passcode and secrets.compare_digest(cleaned, s.black_passcode):
+            if not s.black_team_id and s.black_passcode and secrets.compare_digest(cleaned, s.black_passcode):
                 return {"type": "passcode", "match_id": s.match_id, "side": "black"}
         raise EngineError("NOT_FOUND", f"No match or passcode matching '{cleaned}'.", status_code=404)
 
@@ -1362,7 +1390,13 @@ class MatchManager:
         self._persist(next_blitz)
         return main_session, next_blitz
 
+    @staticmethod
+    def _ensure_unarchived(session: MatchSession) -> None:
+        if session.deleted_at_iso:
+            raise EngineError("MATCH_ARCHIVED", "Restore the archived match before modifying it.", status_code=409)
+
     def _ensure_playable_locked(self, session: MatchSession, waiting_msg: str, finished_msg: str) -> None:
+        self._ensure_unarchived(session)
         if session.status == MatchStatus.WAITING:
             raise EngineError("MATCH_NOT_STARTED", waiting_msg, status_code=409)
         if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
@@ -1394,7 +1428,7 @@ class MatchManager:
     def _check_live_flag_locked(
         self, session: MatchSession
     ) -> tuple[bool, Optional[MatchSession], Optional[MatchSession]]:
-        if session.status != MatchStatus.ACTIVE or (session.tiebreak_match_id and not session.is_tiebreak):
+        if session.deleted_at_iso or session.status != MatchStatus.ACTIVE or (session.tiebreak_match_id and not session.is_tiebreak):
             return False, None, None
         flagged = session.clock.is_flagged()
         if flagged is not None:
@@ -1439,8 +1473,8 @@ class MatchManager:
 
         white_token = _new_token("wht") if (white_joined or req.white_passcode) else None
         black_token = _new_token("blk") if (black_joined or req.black_passcode) else None
-        white_passcode = req.white_passcode or (_new_passcode("white") if (white_joined and not req.is_public_join) else None)
-        black_passcode = req.black_passcode or (_new_passcode("black") if (black_joined and not req.is_public_join) else None)
+        white_passcode = None if white_team_id else (req.white_passcode or (_new_passcode("white") if white_joined and not req.is_public_join else None))
+        black_passcode = None if black_team_id else (req.black_passcode or (_new_passcode("black") if black_joined and not req.is_public_join else None))
 
         both_joined = white_joined and black_joined
         status = MatchStatus.ACTIVE if both_joined else MatchStatus.WAITING
@@ -1493,6 +1527,7 @@ class MatchManager:
     ) -> JoinMatchResponse:
         session = self.get_session(match_id)
         async with session.lock:
+            self._ensure_unarchived(session)
             if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
                 raise EngineError("GAME_OVER", "Cannot join a finished match.", status_code=409)
 
@@ -1515,10 +1550,10 @@ class MatchManager:
                 raise EngineError("INVALID_TEAM_KEY", "Invalid team_key.", status_code=401)
 
             if req.passcode:
-                if session.white_passcode and secrets.compare_digest(req.passcode, session.white_passcode):
+                if not session.white_team_id and session.white_passcode and secrets.compare_digest(req.passcode, session.white_passcode):
                     chosen_side = "white"
                     unlocked_by_passcode = True
-                elif session.black_passcode and secrets.compare_digest(req.passcode, session.black_passcode):
+                elif not session.black_team_id and session.black_passcode and secrets.compare_digest(req.passcode, session.black_passcode):
                     chosen_side = "black"
                     unlocked_by_passcode = True
                 else:
@@ -1582,6 +1617,7 @@ class MatchManager:
                 session.white_token = token
                 if team:
                     session.white_team_id = team["team_id"]
+                    session.white_passcode = None
                     session.white_name = team["team_name"]
                 elif req.player_name and (not session.white_joined or not unlocked_by_passcode):
                     session.white_name = req.player_name
@@ -1593,6 +1629,7 @@ class MatchManager:
                 session.black_token = token
                 if team:
                     session.black_team_id = team["team_id"]
+                    session.black_passcode = None
                     session.black_name = team["team_name"]
                 elif req.player_name and (not session.black_joined or not unlocked_by_passcode):
                     session.black_name = req.player_name
@@ -1702,6 +1739,7 @@ class MatchManager:
         parent_to_notify: Optional[MatchSession] = None
         new_blitz: Optional[MatchSession] = None
         async with session.lock:
+            self._ensure_unarchived(session)
             timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
             if timed_out:
                 await self._notify_resolution(session, parent_to_notify, new_blitz, fallback_reason="timeout")
@@ -1790,6 +1828,7 @@ class MatchManager:
         parent_to_notify: Optional[MatchSession] = None
         new_blitz: Optional[MatchSession] = None
         async with session.lock:
+            self._ensure_unarchived(session)
             timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
             if timed_out:
                 state = session.to_state_response(include_moves=True)
@@ -1818,6 +1857,7 @@ class MatchManager:
         parent_to_notify: Optional[MatchSession] = None
         new_blitz: Optional[MatchSession] = None
         async with session.lock:
+            self._ensure_unarchived(session)
             timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
             if timed_out:
                 state = session.to_state_response(include_moves=True)
@@ -1857,6 +1897,7 @@ class MatchManager:
         parent_to_notify: Optional[MatchSession] = None
         new_blitz: Optional[MatchSession] = None
         async with session.lock:
+            self._ensure_unarchived(session)
             timed_out, parent_to_notify, new_blitz = self._check_live_flag_locked(session)
             if timed_out:
                 state = session.to_state_response(include_moves=True)
@@ -1867,6 +1908,9 @@ class MatchManager:
             actor_side = self._resolve_actor_side(session, token)
             if actor_side is None:
                 raise EngineError("UNAUTHORIZED", "Valid player token or team_key is required.", status_code=401)
+
+            if actor_side != session.engine.turn:
+                raise EngineError("NOT_YOUR_TURN", "Only the player to move may claim a draw.", status_code=409)
 
             reason = session.engine.claim_draw_reason()
             if reason is None:
@@ -1940,6 +1984,7 @@ class MatchManager:
     ) -> MatchStateResponse:
         session = self.get_session(match_id)
         async with session.lock:
+            self._ensure_unarchived(session)
             if session.status == MatchStatus.WAITING:
                 raise EngineError("MATCH_NOT_STARTED", "Match has not started yet.", status_code=409)
             if session.status == MatchStatus.ABORTED:
@@ -1989,39 +2034,51 @@ class MatchManager:
         await self._notify(session, event_name, extra)
         return state
 
+    def _abort_session(self, session: MatchSession, now: str) -> None:
+        session.status = MatchStatus.ABORTED
+        session.result = "*"
+        session.winner = None
+        session.termination = TerminationReason.ABORTED
+        session.draw_offered_by = None
+        session.undo_requested_by = None
+        session.clock.stop()
+        self._cancel_timeout(session)
+        session.updated_at_iso = now
+        self._persist(session)
+
     async def abort_match(self, match_id: str, token: Optional[str]) -> MatchStateResponse:
         session = self.get_session(match_id)
+        related = None
         async with session.lock:
+            self._ensure_unarchived(session)
             if session.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED):
                 raise EngineError("GAME_OVER", "Match is already finished.", status_code=409)
-            if not (session.is_admin(token) or session.resolve_side(token) is not None):
+            is_admin = session.is_admin(token) or bool(
+                settings.admin_api_key and token and secrets.compare_digest(token, settings.admin_api_key)
+            )
+            if not (is_admin or self._resolve_actor_side(session, token) is not None):
                 raise EngineError("UNAUTHORIZED", "Admin or player token required to abort.", status_code=401)
-            if session.engine.ply >= 2 and not session.is_admin(token):
-                raise EngineError("CANNOT_ABORT", "Match has already started; resign instead.", status_code=409)
+            if not is_admin and (session.engine.ply >= 2 or session.is_tiebreak or session.tiebreak_match_id):
+                raise EngineError("CANNOT_ABORT", "Only an organizer may abort a started match or linked tiebreak; resign instead.", status_code=409)
 
-            session.status = MatchStatus.ABORTED
-            session.result = "*"
-            session.winner = None
-            session.termination = TerminationReason.ABORTED
-            session.draw_offered_by = None
-            session.clock.stop()
-            self._cancel_timeout(session)
-            session.updated_at_iso = utc_now_iso()
-            self._persist(session)
-            if session.tiebreak_match_id and not session.is_tiebreak:
-                tb = self.sessions.get(session.tiebreak_match_id)
-                if tb and tb.status in (MatchStatus.WAITING, MatchStatus.ACTIVE):
-                    tb.status = MatchStatus.ABORTED
-                    tb.result = "*"
-                    tb.winner = None
-                    tb.termination = TerminationReason.ABORTED
-                    tb.clock.stop()
-                    self._cancel_timeout(tb)
-                    tb.updated_at_iso = session.updated_at_iso
-                    self._persist(tb)
+            if session.is_tiebreak:
+                parent = self.sessions.get(session.parent_match_id)
+                if parent and parent.tiebreak_match_id == session.match_id and parent.status == MatchStatus.ACTIVE:
+                    related = parent
+            elif session.tiebreak_match_id:
+                child = self.sessions.get(session.tiebreak_match_id)
+                if child and child.status in (MatchStatus.WAITING, MatchStatus.ACTIVE):
+                    related = child
+
+            now = utc_now_iso()
+            self._abort_session(session, now)
+            if related is not None:
+                self._abort_session(related, now)
             state = session.to_state_response(include_moves=True)
 
         await self._notify(session, "game_over", {"reason": "aborted"})
+        if related is not None:
+            await self._notify(related, "game_over", {"reason": "aborted"})
         return state
 
     async def export_pgn(self, match_id: str) -> str:
