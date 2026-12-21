@@ -212,6 +212,9 @@ async def test_knockout_byes_survive_restart_and_all_rounds(tmp_path, team_count
                 assert premature.status_code == 409 and premature.json()["code"] == "ROUND_INCOMPLETE"
                 for mid in current["matches_created"]:
                     session = manager.sessions[mid]
+                    for side, team_id in (("white", session.white_team_id), ("black", session.black_team_id)):
+                        joined = await client.post(f"/api/matches/{mid}/join", json={"side": side, "team_key": teams[team_id]})
+                        assert joined.status_code == 200
                     winner = await client.post(f"/api/matches/{mid}/resign",
                                                headers={"Authorization": f"Bearer {teams[session.black_team_id]}"})
                     assert winner.status_code == 200

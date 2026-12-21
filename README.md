@@ -127,7 +127,7 @@ Registered team seats use team keys or previously issued player tokens. Seat pas
 1. **Register a Team**: Go to the **Teams & Bots** tab (or `POST /api/teams/register`) to get your `team_id` and secret `team_key` (`cp_...`).
 2. **Join or Unlock a Match**:
    - Use `POST /api/matches/{match_id}/join` with your `team_key`. A seat passcode or open-seat display name is available only for unassigned seats.
-   - You will receive a `player_token` for your assigned color (`white` or `black`).
+   - You will receive a `player_token` for your assigned color (`white` or `black`). Assigned teams must join before the match starts. The first team waits until the second team authenticates, and the configured clock start mode still applies.
 3. **Play Moves**:
    - Poll `GET /api/matches/{match_id}/wait?since_ply=<ply>&timeout=25` (or subscribe to `WS /ws/matches/{match_id}`).
    - Submit your move in UCI (`e2e4`, `e7e8q`) or SAN (`Nf3`, `O-O`) via `POST /api/matches/{match_id}/moves` with `expected_ply` and `Authorization: Bearer <player_token>`.

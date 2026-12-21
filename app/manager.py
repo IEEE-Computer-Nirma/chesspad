@@ -1479,13 +1479,14 @@ class MatchManager:
                 raise EngineError("TEAM_NOT_FOUND", f"Black team '{black_team_id}' not found.", status_code=404)
             black_name = t_b["team_name"]
 
-        white_joined = white_name is not None
-        black_joined = black_name is not None
-        white_type: SeatType = "open" if (not white_joined and not req.white_passcode) else req.white_type
-        black_type: SeatType = "open" if (not black_joined and not req.black_passcode) else req.black_type
+        # A registered team reserves its seat until it authenticates via join_match.
+        white_joined = white_name is not None and not white_team_id
+        black_joined = black_name is not None and not black_team_id
+        white_type: SeatType = "open" if not (white_name or req.white_passcode) else req.white_type
+        black_type: SeatType = "open" if not (black_name or req.black_passcode) else req.black_type
 
-        white_token = _new_token("wht") if (white_joined or req.white_passcode) else None
-        black_token = _new_token("blk") if (black_joined or req.black_passcode) else None
+        white_token = _new_token("wht") if not white_team_id and (white_joined or req.white_passcode) else None
+        black_token = _new_token("blk") if not black_team_id and (black_joined or req.black_passcode) else None
         white_passcode = None if white_team_id else (req.white_passcode or (_new_passcode("white") if white_joined and not req.is_public_join else None))
         black_passcode = None if black_team_id else (req.black_passcode or (_new_passcode("black") if black_joined and not req.is_public_join else None))
 
@@ -1603,20 +1604,24 @@ class MatchManager:
                 if req.side == "white":
                     if session.white_joined:
                         raise EngineError("SEAT_TAKEN", "White seat is already occupied.", status_code=409)
+                    if session.white_team_id:
+                        raise EngineError("TEAM_KEY_REQUIRED", "White seat requires its assigned team_key.", status_code=401)
                     if session.white_passcode and not session.is_public_join and session.white_type != "open":
                         raise EngineError("PASSCODE_REQUIRED", "White seat requires a passcode or team_key.", status_code=401)
                     chosen_side = "white"
                 elif req.side == "black":
                     if session.black_joined:
                         raise EngineError("SEAT_TAKEN", "Black seat is already occupied.", status_code=409)
+                    if session.black_team_id:
+                        raise EngineError("TEAM_KEY_REQUIRED", "Black seat requires its assigned team_key.", status_code=401)
                     if session.black_passcode and not session.is_public_join and session.black_type != "open":
                         raise EngineError("PASSCODE_REQUIRED", "Black seat requires a passcode or team_key.", status_code=401)
                     chosen_side = "black"
                 else:
                     open_sides = []
-                    if not session.white_joined and (session.is_public_join or session.white_type == "open" or not session.white_passcode):
+                    if not session.white_joined and not session.white_team_id and (session.is_public_join or session.white_type == "open" or not session.white_passcode):
                         open_sides.append("white")
-                    if not session.black_joined and (session.is_public_join or session.black_type == "open" or not session.black_passcode):
+                    if not session.black_joined and not session.black_team_id and (session.is_public_join or session.black_type == "open" or not session.black_passcode):
                         open_sides.append("black")
                     if not open_sides:
                         raise EngineError("PASSCODE_REQUIRED", "No public open seats available; passcode or team_key required.", status_code=401)

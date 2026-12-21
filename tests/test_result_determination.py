@@ -224,6 +224,9 @@ def test_equal_capture_points_blitz_tiebreak_repeated_and_color_mapped(tmp_path:
             main_id = created["match"]["match_id"]
             alpha_key = t1["team_key"]
             beta_key = t2["team_key"]
+            for side, key in (("white", alpha_key), ("black", beta_key)):
+                joined = await client.post(f"/api/matches/{main_id}/join", json={"side": side, "team_key": key})
+                assert joined.status_code == 200
 
             # Play 1. e4 d5 2. exd5 Qxd5 (equal capture points: 1 == 1), then agree to a draw
             for key, mv in [

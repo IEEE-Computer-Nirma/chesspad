@@ -331,6 +331,12 @@ async def test_team_registration_strict_auth_and_hf_sync(client: httpx.AsyncClie
     )
     assert joined.status_code == 200
     assert joined.json()["match"]["black"]["name"] == "Alpha Pawns"
+    assert joined.json()["match"]["status"] == "waiting"
+    white_join = await client.post(
+        f"/api/matches/{mid}/join", json={"side": "white", "team_key": t1["team_key"]}
+    )
+    assert white_join.status_code == 200
+    assert white_join.json()["match"]["status"] == "active"
 
     # Team 2 CANNOT move on White's turn
     bad_mv = await client.post(
@@ -394,8 +400,12 @@ async def test_soft_delete_knockout_scoring_and_key_rotation(client: httpx.Async
     assert ko["bye_team_id"] == t3["team_id"]
 
     mid = ko["matches_created"][0]
+    for team_key in (rot["team_key"], t2["team_key"]):
+        joined = await client.post(f"/api/matches/{mid}/join", json={"team_key": team_key})
+        assert joined.status_code == 200
     # Team Two resigns -> Team One gets 3.0 points
-    await client.post(f"/api/matches/{mid}/resign", headers={"Authorization": f"Bearer {t2['team_key']}"})
+    resigned = await client.post(f"/api/matches/{mid}/resign", headers={"Authorization": f"Bearer {t2['team_key']}"})
+    assert resigned.status_code == 200
     standings = (await client.get("/api/standings")).json()
     assert standings[0]["player_name"] == "Team One"
     assert standings[0]["points"] == 3.0
