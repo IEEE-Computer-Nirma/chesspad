@@ -565,6 +565,19 @@ class MatchManager:
                 # Skip corrupted historical rows rather than failing startup
                 continue
 
+        # A restart may interrupt the two durable writes of a linked abort.
+        # Reconcile the currently linked pair before restarting any clocks.
+        for session in restored_sessions:
+            if session.is_tiebreak or not session.tiebreak_match_id:
+                continue
+            child = self.sessions.get(session.tiebreak_match_id)
+            if child is None:
+                continue
+            if child.status == MatchStatus.ABORTED and session.status == MatchStatus.ACTIVE:
+                self._abort_session(session, child.updated_at_iso)
+            elif session.status == MatchStatus.ABORTED and child.status in (MatchStatus.WAITING, MatchStatus.ACTIVE):
+                self._abort_session(child, session.updated_at_iso)
+
         # Restore clocks after all sessions are loaded, including any linked blitz
         # games. Monotonic timestamps are process-local, so restart from the
         # persisted remaining balances and the reconstructed board's turn.

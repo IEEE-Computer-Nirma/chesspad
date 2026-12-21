@@ -102,3 +102,26 @@ async def test_archiving_active_linked_match_locks_parent_and_child(tmp_path):
         assert manager.sessions[root].deleted_at_iso is None and manager.sessions[child].deleted_at_iso is None
         assert (await client.post(f'/api/matches/{child}/moves',json={'move':'e2e4'},headers=white)).status_code == 200
     manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_reload_repairs_preexisting_or_interrupted_linked_abort(tmp_path):
+    from app.models import CreateMatchRequest
+    path = tmp_path / 'legacy-abort.db'
+    manager = MatchManager(storage=MatchStorage(path))
+    match = await manager.create_match(CreateMatchRequest(white_name='White', black_name='Black', untimed=True,
+                      start_fen='7k/5Q2/6K1/8/8/8/8/8 w - - 0 1'))
+    root = match.match.match_id
+    child = (await manager.submit_move(root, match.white_token, 'f7e6')).tiebreak_match_id
+    # Model a legacy partial abort in SQLite, with the parent still active.
+    manager._abort_session(manager.sessions[child], manager.sessions[child].updated_at_iso)
+    assert manager.sessions[root].status.value == 'active'
+    manager.shutdown()
+    restored = MatchManager(storage=MatchStorage(path))
+    try:
+        restored.load_from_storage()
+        assert restored.sessions[root].status.value == 'aborted'
+        assert restored.sessions[child].status.value == 'aborted'
+        assert restored.sessions[root].timeout_task is None
+    finally:
+        restored.shutdown()
