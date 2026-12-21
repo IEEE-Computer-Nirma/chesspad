@@ -99,6 +99,11 @@ class ChessEngine:
         self._white_capture_points: int = 0
         self._black_capture_points: int = 0
         self._capture_synced_moves: list[chess.Move] = []
+        self._position_key: Optional[tuple] = None
+        self._position_fen = self.start_fen
+        self._legal_notation: Optional[tuple[tuple[str, ...], tuple[str, ...]]] = None
+        self._draw_reason: Optional[TerminationReason] = None
+        self._draw_reason_cached = False
 
     def _record_capture(self, moving_side: Literal["white", "black"], points: int, move: chess.Move) -> None:
         if points:
@@ -165,24 +170,60 @@ class ChessEngine:
     def fullmove_number(self) -> int:
         return self.board.fullmove_number
 
+    def _refresh_position_cache(self) -> None:
+        # Draw claims depend on the complete move history, not just the FEN.
+        # A position key also handles direct board edits and undo/replay.
+        board = self.board
+        key = (
+            board.pawns, board.knights, board.bishops, board.rooks, board.queens, board.kings,
+            board.occupied_co[chess.WHITE], board.occupied_co[chess.BLACK], board.promoted,
+            board.turn, board.castling_rights, board.ep_square, board.halfmove_clock,
+            board.fullmove_number, board.chess960, tuple(board.move_stack),
+        )
+        if key != self._position_key:
+            self._position_key = key
+            self._position_fen = board.fen()
+            self._legal_notation = None
+            self._draw_reason = None
+            self._draw_reason_cached = False
+
+    def position_fen(self) -> str:
+        self._refresh_position_cache()
+        return self._position_fen
+
+    def legal_move_notation(self) -> tuple[list[str], list[str]]:
+        self._refresh_position_cache()
+        if self._legal_notation is None:
+            moves = list(self.board.legal_moves)
+            self._legal_notation = (
+                tuple(move.uci() for move in moves),
+                tuple(self.board.san(move) for move in moves),
+            )
+        uci, san = self._legal_notation
+        # A response consumer must not be able to mutate the cache.
+        return list(uci), list(san)
+
     def legal_moves_uci(self) -> list[str]:
-        return [m.uci() for m in self.board.legal_moves]
+        return self.legal_move_notation()[0]
 
     def legal_moves_san(self) -> list[str]:
-        return [self.board.san(m) for m in self.board.legal_moves]
+        return self.legal_move_notation()[1]
 
     def board_ascii(self) -> str:
         return str(self.board)
 
     def can_claim_draw(self) -> bool:
-        return self.board.can_claim_threefold_repetition() or self.board.can_claim_fifty_moves()
+        return self.claim_draw_reason() is not None
 
     def claim_draw_reason(self) -> Optional[TerminationReason]:
-        if self.board.can_claim_threefold_repetition():
-            return TerminationReason.THREEFOLD_REPETITION
-        if self.board.can_claim_fifty_moves():
-            return TerminationReason.FIFTY_MOVES
-        return None
+        self._refresh_position_cache()
+        if not self._draw_reason_cached:
+            if self.board.can_claim_threefold_repetition():
+                self._draw_reason = TerminationReason.THREEFOLD_REPETITION
+            elif self.board.can_claim_fifty_moves():
+                self._draw_reason = TerminationReason.FIFTY_MOVES
+            self._draw_reason_cached = True
+        return self._draw_reason
 
     def has_insufficient_material_for(self, side: Literal["white", "black"]) -> bool:
         color = chess.WHITE if side == "white" else chess.BLACK
@@ -263,7 +304,7 @@ class ChessEngine:
         return MoveOutcome(
             uci=uci,
             san=san,
-            fen_after=self.board.fen(),
+            fen_after=self.position_fen(),
             ply=self.board.ply(),
             move_number=move_number,
             side=moving_side,

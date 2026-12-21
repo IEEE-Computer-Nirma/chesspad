@@ -88,6 +88,14 @@ docker run -p 7860:7860 -v chesspad_data:/app/data chesspad
 python -m pytest -v
 ```
 
+Run the local match-throughput benchmark with temporary SQLite storage and no hosting service:
+
+```bash
+python -m benchmarks.match_throughput --matches 20 --trials 5
+```
+
+Each trial measures 20 moves and opponent polls per match. It measures backend work on the local machine. Production latency and reliable concurrency depend on the deployed instance, network and spectator traffic.
+
 ---
 
 ## Configuration (Environment Variables)

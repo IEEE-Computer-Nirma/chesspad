@@ -134,10 +134,13 @@ class MatchStorage:
         black_passcode: Optional[str] = None,
         is_public_join: bool = False,
         tiebreak_info: Optional[dict] = None,
+        move: Optional[MoveRecord] = None,
     ) -> None:
         termination_val = state.termination.value if hasattr(state.termination, "value") else state.termination
         tiebreak_json = json.dumps(tiebreak_info) if tiebreak_info is not None else None
         with self._connect() as conn:
+            if move is not None:
+                self._insert_move(conn, state.match_id, move)
             conn.execute(
                 """
                 INSERT INTO matches (
@@ -214,28 +217,32 @@ class MatchStorage:
                 ),
             )
 
+    @staticmethod
+    def _insert_move(conn: sqlite3.Connection, match_id: str, move: MoveRecord) -> None:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO moves (
+                match_id, ply, move_number, side, uci, san, fen_after,
+                elapsed_ms, clock_after_ms, timestamp_iso
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                match_id,
+                move.ply,
+                move.move_number,
+                move.side,
+                move.uci,
+                move.san,
+                move.fen_after,
+                move.elapsed_ms,
+                move.clock_after_ms,
+                move.timestamp_iso,
+            ),
+        )
+
     def save_move(self, match_id: str, move: MoveRecord) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO moves (
-                    match_id, ply, move_number, side, uci, san, fen_after,
-                    elapsed_ms, clock_after_ms, timestamp_iso
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    match_id,
-                    move.ply,
-                    move.move_number,
-                    move.side,
-                    move.uci,
-                    move.san,
-                    move.fen_after,
-                    move.elapsed_ms,
-                    move.clock_after_ms,
-                    move.timestamp_iso,
-                ),
-            )
+            self._insert_move(conn, match_id, move)
 
     def delete_move(self, match_id: str, ply: int) -> None:
         with self._connect() as conn:

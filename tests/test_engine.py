@@ -92,3 +92,34 @@ def test_stalemate_and_pgn_export():
     )
     assert '[Result "1/2-1/2"]' in pgn
     assert "[%clk 0:05:02.8]" in pgn
+
+
+def test_cached_notation_and_draw_claim_follow_position_and_history():
+    engine = ChessEngine()
+    moves = list(engine.board.legal_moves)
+    uci, san = engine.legal_move_notation()
+    assert uci == [move.uci() for move in moves]
+    assert san == [engine.board.san(move) for move in moves]
+    uci.clear()
+    san.clear()
+    assert engine.legal_move_notation()[0] == [move.uci() for move in moves]
+
+    # Repeated positions become claimable because of the prior move history.
+    cycle = ["g1f3", "g8f6", "f3g1", "f6g8"]
+    for _ in range(2):
+        for move in cycle:
+            engine.push_move(move)
+    assert engine.can_claim_draw()
+    assert engine.claim_draw_reason() == TerminationReason.THREEFOLD_REPETITION
+    current_fen = engine.position_fen()
+    engine.board.set_fen(current_fen)
+    assert engine.position_fen() == current_fen
+    assert not engine.can_claim_draw()
+
+    # An external board edit and undo must invalidate cached legal moves too.
+    engine.board.push_uci("e2e4")
+    assert engine.position_fen() == engine.board.fen()
+    assert engine.legal_moves_uci() == [move.uci() for move in engine.board.legal_moves]
+    engine.board.pop()
+    assert engine.position_fen() == current_fen
+    assert engine.legal_moves_san() == [engine.board.san(move) for move in engine.board.legal_moves]

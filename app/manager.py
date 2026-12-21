@@ -223,6 +223,7 @@ class MatchSession:
         is_finished = self.status in (MatchStatus.COMPLETED, MatchStatus.ABORTED)
         board_locked = is_finished or (self.tiebreak_match_id is not None and not self.is_tiebreak)
         effective_ply = self.outcome_ply if (self.outcome_ply is not None and is_finished) else self.engine.ply
+        legal_uci, legal_san = ([], []) if board_locked else self.engine.legal_move_notation()
         return MatchStateResponse(
             match_id=self.match_id,
             status=self.status,
@@ -232,12 +233,12 @@ class MatchSession:
             turn=self.engine.turn,
             ply=effective_ply,
             fullmove_number=self.engine.fullmove_number,
-            fen=self.engine.board.fen(),
+            fen=self.engine.position_fen(),
             start_fen=self.engine.start_fen,
             in_check=self.engine.board.is_check(),
             is_checkmate=self.engine.board.is_checkmate(),
             is_stalemate=self.engine.board.is_stalemate(),
-            can_claim_draw=self.engine.can_claim_draw() and not board_locked,
+            can_claim_draw=not board_locked and self.engine.can_claim_draw(),
             draw_offered_by=self.draw_offered_by,
             undo_requested_by=self.undo_requested_by,
             clock_start_mode=self.clock_start_mode,
@@ -259,8 +260,8 @@ class MatchSession:
             clock=clock_snap,
             board_ascii=self.engine.board_ascii(),
             capture_points=self.capture_points,
-            legal_moves_uci=[] if board_locked else self.engine.legal_moves_uci(),
-            legal_moves_san=[] if board_locked else self.engine.legal_moves_san(),
+            legal_moves_uci=legal_uci,
+            legal_moves_san=legal_san,
             last_move=self.moves[-1] if self.moves else None,
             moves=list(self.moves) if include_moves else [],
             created_at_iso=self.created_at_iso,
@@ -859,7 +860,8 @@ class MatchManager:
         standings.sort(key=lambda x: (-x.points, -x.wins, x.losses, x.player_name.lower()))
         return standings
 
-    def _persist(self, session: MatchSession) -> None:
+    def _persist(self, session: MatchSession, *, move: Optional[MoveRecord] = None,
+                 state: Optional[MatchStateResponse] = None) -> None:
         tiebreak_info = None
         if (
             session.tiebreak_match_id is not None
@@ -876,7 +878,7 @@ class MatchManager:
                 "outcome_ply": session.outcome_ply,
             }
         self.storage.save_match(
-            session.to_state_response(include_moves=False),
+            state if state is not None else session.to_state_response(include_moves=False),
             admin_token=session.admin_token,
             white_token=session.white_token,
             black_token=session.black_token,
@@ -884,6 +886,7 @@ class MatchManager:
             black_passcode=session.black_passcode,
             is_public_join=session.is_public_join,
             tiebreak_info=tiebreak_info,
+            move=move,
         )
 
     def list_admin_credentials(self, include_deleted: bool = True) -> list[AdminMatchCredential]:
@@ -1319,6 +1322,7 @@ class MatchManager:
         session: MatchSession,
         winner: Literal["white", "black"],
         termination: TerminationReason,
+        move: Optional[MoveRecord] = None,
     ) -> Optional[MatchSession]:
         session.status = MatchStatus.COMPLETED
         session.winner = winner
@@ -1329,7 +1333,7 @@ class MatchManager:
         session.clock.stop()
         self._cancel_timeout(session)
         session.updated_at_iso = utc_now_iso()
-        self._persist(session)
+        self._persist(session, move=move)
 
         if not session.is_tiebreak:
             self._schedule_hf_upload(session)
@@ -1358,6 +1362,7 @@ class MatchManager:
         self,
         session: MatchSession,
         draw_reason: TerminationReason,
+        move: Optional[MoveRecord] = None,
     ) -> tuple[Optional[MatchSession], Optional[MatchSession]]:
         session.draw_offered_by = None
         session.clock.stop()
@@ -1375,13 +1380,13 @@ class MatchManager:
                 session.result = "1-0" if winner == "white" else "0-1"
                 session.termination = TerminationReason.CAPTURE_POINTS
                 session.outcome_ply = session.engine.ply
-                self._persist(session)
+                self._persist(session, move=move)
                 self._schedule_hf_upload(session)
                 return None, None
 
             blitz = self._create_blitz_tiebreak_locked(session, tiebreak_round=1)
             session.tiebreak_match_id = blitz.match_id
-            self._persist(session)
+            self._persist(session, move=move)
             self._persist(blitz)
             return None, blitz
 
@@ -1390,7 +1395,7 @@ class MatchManager:
         session.result = "1/2-1/2"
         session.termination = draw_reason
         session.outcome_ply = session.engine.ply
-        self._persist(session)
+        self._persist(session, move=move)
 
         main_session = self.sessions.get(session.parent_match_id or "")
         if main_session is None:
@@ -1810,18 +1815,18 @@ class MatchManager:
             session.draw_offered_by = None
             session.undo_requested_by = None
             session.updated_at_iso = now_iso
-            self.storage.save_move(session.match_id, move_rec)
-
             if outcome.is_game_over:
                 if outcome.winner in ("white", "black") and outcome.termination is not None:
-                    parent_to_notify = self._finalize_decisive_locked(session, outcome.winner, outcome.termination)
+                    parent_to_notify = self._finalize_decisive_locked(session, outcome.winner, outcome.termination, move=move_rec)
                 elif outcome.termination is not None:
-                    parent_to_notify, new_blitz = self._resolve_draw_locked(session, outcome.termination)
+                    parent_to_notify, new_blitz = self._resolve_draw_locked(session, outcome.termination, move=move_rec)
+                state = session.to_state_response(include_moves=True)
             else:
                 self._schedule_timeout(session)
-                self._persist(session)
-
-            state = session.to_state_response(include_moves=True)
+                state = session.to_state_response(include_moves=True)
+                # Persist the accepted move and position in one SQLite transaction.
+                self._persist(session, move=move_rec, state=state)
+                state = state.model_copy(update={"clock": session.clock.snapshot()})
             if session.status == MatchStatus.COMPLETED:
                 event_name = "game_over"
             elif new_blitz is not None:
