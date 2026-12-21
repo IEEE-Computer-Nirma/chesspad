@@ -7,3 +7,6 @@ data/
 *.db-shm
 .env
 .venv/
+
+organizer/approvals.json
+organizer/approvals.tmp

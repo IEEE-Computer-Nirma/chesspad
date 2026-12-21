@@ -243,7 +243,9 @@ class MatchStorage:
 
     def load_all_matches(self) -> list[dict]:
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM matches ORDER BY updated_at_iso DESC LIMIT 200").fetchall()
+            # Restore every stored session. An arbitrary history limit can drop
+            # active clocks or completed knockout rounds still needed for advancement.
+            rows = conn.execute("SELECT * FROM matches ORDER BY updated_at_iso DESC").fetchall()
             result = []
             for row in rows:
                 item = dict(row)

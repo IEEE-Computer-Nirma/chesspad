@@ -23,6 +23,7 @@ class Settings:
     max_long_poll_timeout: float = 30.0
     max_active_matches: int = int(os.getenv("MAX_ACTIVE_MATCHES", "500"))
     admin_api_key: str = os.getenv("ADMIN_API_KEY", "").strip()
+    competition_security: bool = os.getenv("CHESS_COMPETITION_SECURITY", "").strip().lower() in ("1", "true", "yes")
     hf_token: str = os.getenv("HF_TOKEN", "").strip()
     hf_dataset_repo: str = os.getenv("HF_DATASET_REPO", "ieee-cs-nu/chesspad_dataset").strip()
     cors_origins: tuple[str, ...] = tuple(

@@ -99,6 +99,7 @@ python -m pytest -v
 | `CHESS_DB_PATH` | `data/matches.db` | Path to the SQLite database file |
 | `MAX_ACTIVE_MATCHES` | `500` | Maximum concurrent active matches |
 | `ADMIN_API_KEY` | `""` | Organizer key required for `/api/admin/*` and (when set) match creation |
+| `CHESS_COMPETITION_SECURITY` | `0` | Set to `1` for tournaments to require an admin key and reject legacy short team keys |
 | `HF_TOKEN` | `""` | Optional Hugging Face token for dataset backups |
 | `HF_DATASET_REPO` | `ieee-cs-nu/chesspad_dataset` | Target Hugging Face dataset repository |
 | `CORS_ORIGINS` | `*` | Comma-separated list of allowed CORS origins |
@@ -108,16 +109,24 @@ python -m pytest -v
 ## How to Use the Platform
 
 ### For Organizers (Admin)
-1. Set `ADMIN_API_KEY` in your environment before starting the server.
+1. Set a strong `ADMIN_API_KEY` in your environment before starting the server. For tournaments, also set `CHESS_COMPETITION_SECURITY=1` and rotate previously issued team keys before creating live matches.
 2. Open `http://localhost:7860/?admin=1` and unlock with your admin key.
 3. Register competing teams (or let teams self-register in the **Teams & Bots** tab).
 4. Generate pairings using **Knockout**, **Round-Robin**, or **Swiss**, or create individual custom matches.
 5. Share each match URL (`http://localhost:7860/?match=<match_id>`) with spectators and players.
 
+For competitions with an external participant scaffold and approved source submissions, see the [organizer workflow](organizer/README.md). The guide includes credential migration and independent check-in verification.
+
+Use distinct knockout round names. An odd-team bye is saved in the round's match metadata and automatically carries into the next round. It does not count as a match result. Rounds created before this change have no persisted bye record, so reconstruct any existing odd-team round manually before advancing it.
+
+On server restart, active timed games resume the side to move using their durable SQLite clock balances. A graceful shutdown checkpoints elapsed time; an abrupt crash recovers the most recent saved balance. Server downtime is paused. Waiting games, unstarted first-move clocks, and main boards awaiting a linked blitz remain stopped.
+
+Registered team seats use team keys or previously issued player tokens. Seat passcodes are available for unassigned practice seats only. Draw claims must come from the player to move. Archiving an active match pauses it and blocks modifications until restoration, including its active linked tiebreak. Only an organizer may abort a linked blitz; aborting it resolves both the blitz and its parent as aborted.
+
 ### For Players & Bot Developers
 1. **Register a Team**: Go to the **Teams & Bots** tab (or `POST /api/teams/register`) to get your `team_id` and secret `team_key` (`cp_...`).
 2. **Join or Unlock a Match**:
-   - Use `POST /api/matches/{match_id}/join` with your `team_key`, a seat passcode, or (for open matches) a display name.
+   - Use `POST /api/matches/{match_id}/join` with your `team_key`. A seat passcode or open-seat display name is available only for unassigned seats.
    - You will receive a `player_token` for your assigned color (`white` or `black`).
 3. **Play Moves**:
    - Poll `GET /api/matches/{match_id}/wait?since_ply=<ply>&timeout=25` (or subscribe to `WS /ws/matches/{match_id}`).
@@ -138,7 +147,7 @@ python -m pytest -v
 | `POST /api/matches/{id}/moves` | Submit a UCI or SAN move (`{"move": "e2e4", "expected_ply": 0}`) | Player Token |
 | `POST /api/matches/{id}/resign` | Resign the match | Player Token |
 | `POST /api/matches/{id}/draw/offer` | Offer a draw or accept an active draw offer | Player Token |
-| `POST /api/matches/{id}/draw/claim` | Claim a 3-fold repetition or 50-move draw | Player Token |
+| `POST /api/matches/{id}/draw/claim` | Claim a 3-fold repetition or 50-move draw | Player Token / Team Key (side to move) |
 | `POST /api/matches/{id}/abort` | Abort an unstarted or early match | Admin / Player Token |
 | `GET /api/matches/{id}/pgn` | Export PGN with `[%clk ...]` annotations | Public |
 | `WS /ws/matches/{id}` | Real-time stream of moves and clock sync | Public |
