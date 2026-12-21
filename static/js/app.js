@@ -1004,6 +1004,35 @@ with httpx.Client(timeout=35.0) as client:
     return { wMs, bMs };
   }
 
+  // ---- 3D arena bridge (static/js/arena3d.js) ----
+  function syncArena3D(state, fen, lastMove, inCheck, turn, isLiveView) {
+    window.__arena3dArgs = [state, fen, lastMove, inCheck, turn, isLiveView];
+    if (!window.Arena3D) return;
+    const sel = boardUI.selectedSquare;
+    const atLatest = fen === state.fen;
+    window.Arena3D.update({
+      matchId: state.match_id,
+      ply: isLiveView ? state.ply : viewingPly,
+      fen,
+      lastUci: lastMove ? lastMove.uci : null,
+      inCheck,
+      turn,
+      flipped,
+      selected: boardUI.canInteract ? sel : null,
+      targets: sel && boardUI.canInteract ? boardUI.getLegalTargetsFrom(sel).map((u) => u.slice(2, 4)) : [],
+      defeat: state.status === 'completed' && state.is_checkmate === true && atLatest &&
+        (state.winner === 'white' || state.winner === 'black') ? { winner: state.winner } : null,
+    });
+  }
+  window.addEventListener('arena3d-ready', () => {
+    if (window.__arena3dArgs) syncArena3D(...window.__arena3dArgs);
+  });
+  window.addEventListener('arena3d-square', (e) => {
+    if (!currentState || !boardUI.displayFen) return;
+    boardUI.handleSquareClick(e.detail, boardUI.parseFenBoard(boardUI.displayFen));
+    if (window.__arena3dArgs) syncArena3D(...window.__arena3dArgs);
+  });
+
   function applyMatchState(state, playSound = false) {
     currentState = state;
     if (playSound) playMoveSound(state.in_check);
@@ -1044,6 +1073,7 @@ with httpx.Client(timeout=35.0) as client:
     const isMyTurn = isLiveView && state.status === 'active' && Boolean(getActiveTurnToken(state));
     boardUI.state = state;
     boardUI.renderFen(displayFen, displayLastMove, isMyTurn, displayInCheck, displayTurn);
+    syncArena3D(state, displayFen, displayLastMove, displayInCheck, displayTurn, isLiveView);
 
     const roundBadge = state.metadata && state.metadata.round
       ? `<span class="tag">${escapeHtml(state.metadata.round)}</span>`

@@ -1,0 +1,104 @@
+/* ChessPad 3D Arena — host, 2D/3D toggle, and settings panel */
+.arena3d-host {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 35%, #3a2619 0%, #1a110c 75%);
+}
+
+.board-wrapper.mode-3d .arena3d-host {
+  display: block;
+}
+
+.board-wrapper.mode-3d .chessboard {
+  display: none;
+}
+
+.board-wrapper.mode-3d .promo-modal {
+  z-index: 6;
+}
+
+.view-toggle {
+  display: inline-flex;
+  gap: 0;
+  align-items: center;
+}
+
+.view-toggle .btn {
+  border-radius: 0;
+}
+
+.view-toggle .btn:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.view-toggle .btn:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
+.view-toggle .btn.active {
+  background: var(--accent, #781f32);
+  color: #fffdf9;
+  border-color: transparent;
+}
+
+.view-toggle .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.arena-settings {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 8;
+  width: min(260px, calc(100% - 20px));
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(26, 17, 12, 0.94);
+  border: 1px solid rgba(232, 201, 165, 0.28);
+  color: #eddcc6;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.arena-settings.hidden {
+  display: none;
+}
+
+.arena-settings h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #e8c9a5;
+}
+
+.arena-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.arena-settings select {
+  background: #2b1d14;
+  color: inherit;
+  border: 1px solid rgba(232, 201, 165, 0.28);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.arena-settings .hint {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: #b6a089;
+}
+
+.arena-settings .btn {
+  width: 100%;
+  margin-top: 6px;
+}
