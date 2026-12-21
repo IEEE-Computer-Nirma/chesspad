@@ -117,6 +117,10 @@ python -m pytest -v
 
 For competitions with an external participant scaffold and approved source submissions, see the [organizer workflow](organizer/README.md). The guide includes credential migration and independent check-in verification.
 
+Use distinct knockout round names. An odd-team bye is saved in the round's match metadata and automatically carries into the next round. It does not count as a match result. Rounds created before this change have no persisted bye record, so reconstruct any existing odd-team round manually before advancing it.
+
+On server restart, active timed games resume the side to move using their durable SQLite clock balances. A graceful shutdown checkpoints elapsed time; an abrupt crash recovers the most recent saved balance. Server downtime is paused. Waiting games, unstarted first-move clocks, and main boards awaiting a linked blitz remain stopped.
+
 ### For Players & Bot Developers
 1. **Register a Team**: Go to the **Teams & Bots** tab (or `POST /api/teams/register`) to get your `team_id` and secret `team_key` (`cp_...`).
 2. **Join or Unlock a Match**:

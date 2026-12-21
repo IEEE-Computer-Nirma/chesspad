@@ -481,6 +481,7 @@ class MatchManager:
                         self.historical_results.append(MatchResultLogEntry(**r))
                     except Exception:
                         continue
+        restored_sessions: list[MatchSession] = []
         for row in rows:
             try:
                 engine = ChessEngine(start_fen=row["start_fen"])
@@ -555,15 +556,37 @@ class MatchManager:
                     tiebreak_color_map=tiebreak_data.get("tiebreak_color_map"),
                     outcome_ply=outcome_ply,
                 )
+                previous = self.sessions.get(session.match_id)
+                if previous is not None:
+                    self._cancel_timeout(previous)
                 self.sessions[session.match_id] = session
+                restored_sessions.append(session)
             except Exception:
                 # Skip corrupted historical rows rather than failing startup
                 continue
 
+        # Restore clocks after all sessions are loaded, including any linked blitz
+        # games. Monotonic timestamps are process-local, so restart from the
+        # persisted remaining balances and the reconstructed board's turn.
+        for session in restored_sessions:
+            if (
+                session.status == MatchStatus.ACTIVE
+                and not session.deleted_at_iso
+                and not session.clock.untimed
+                and not (session.tiebreak_match_id and not session.is_tiebreak)
+                and (session.clock_start_mode == ClockStartMode.BOTH_JOINED or session.moves)
+            ):
+                session.clock.start(session.engine.turn)
+                self._schedule_timeout(session)
+
     def shutdown(self) -> None:
         for session in self.sessions.values():
-            if session.timeout_task and not session.timeout_task.done():
-                session.timeout_task.cancel()
+            self._cancel_timeout(session)
+            if session.clock.running:
+                # Checkpoint elapsed time through shutdown. During downtime the
+                # saved balances stay frozen and restart resumes the active side.
+                session.clock.stop()
+                self._persist(session)
 
     async def delete_match(self, match_id: str, token: Optional[str]) -> dict:
         session = self.get_session(match_id)
@@ -850,12 +873,29 @@ class MatchManager:
             raise EngineError("NOT_ENOUGH_TEAMS", "At least 2 active registered teams are required.", status_code=400)
         return valid_ids
 
+    def _round_sessions(self, round_name: str) -> list[MatchSession]:
+        sessions = [
+            session for session in self.sessions.values()
+            if not session.is_tiebreak
+            and not session.deleted_at_iso
+            and (session.metadata or {}).get("round") == round_name
+        ]
+        return sorted(sessions, key=lambda session: (session.created_at_iso, session.match_id))
+
+    def _ensure_new_round(self, round_name: str) -> None:
+        if self._round_sessions(round_name):
+            raise EngineError("ROUND_EXISTS", f"Round '{round_name}' already exists.", status_code=409)
+
     async def create_knockout_round(self, req: KnockoutRequest) -> dict:
+        self._ensure_new_round(req.round_name)
         ordered = self._active_team_ids(req.team_ids)
+        if len(set(ordered)) != len(ordered):
+            raise EngineError("DUPLICATE_TEAMS", "Each team may appear only once in a knockout round.", status_code=400)
         if req.shuffle:
             secrets.SystemRandom().shuffle(ordered)
 
         bye_team_id = ordered.pop() if len(ordered) % 2 == 1 else None
+        metadata = {"round": req.round_name, "format": "knockout", "bye_team_id": bye_team_id}
         created = []
         for i in range(0, len(ordered), 2):
             res = await self.create_match(
@@ -866,7 +906,7 @@ class MatchManager:
                     increment_ms=req.increment_ms,
                     untimed=req.untimed,
                     clock_start_mode=req.clock_start_mode,
-                    metadata={"round": req.round_name, "format": "knockout"},
+                    metadata=metadata,
                 )
             )
             created.append(res.match.match_id)
@@ -878,13 +918,7 @@ class MatchManager:
         }
 
     async def advance_knockout_round(self, req: AdvanceKnockoutRequest) -> dict:
-        round_sessions = [
-            s
-            for s in self.sessions.values()
-            if not s.is_tiebreak
-            and not s.deleted_at_iso
-            and (s.metadata or {}).get("round") == req.from_round
-        ]
+        round_sessions = self._round_sessions(req.from_round)
         if not round_sessions:
             raise EngineError("NOT_FOUND", f"No matches found for round '{req.from_round}'.", status_code=404)
 
@@ -896,7 +930,18 @@ class MatchManager:
                 status_code=409,
             )
 
-        winners: list[str] = []
+        self._ensure_new_round(req.to_round)
+        previous_byes = {
+            s.metadata["bye_team_id"] for s in round_sessions
+            if s.metadata and s.metadata.get("format") == "knockout"
+            and isinstance(s.metadata.get("bye_team_id"), str)
+        }
+        if len(previous_byes) > 1:
+            raise EngineError("ROUND_CONFLICT", "Round contains conflicting bye records.", status_code=409)
+        # Store the bye with every main match in its round. It survives a restart
+        # and enters the next round exactly once, without creating a fake result.
+        # Put it first so it plays if this round also needs a bye.
+        winners: list[str] = list(previous_byes)
         for s in round_sessions:
             if s.status != MatchStatus.COMPLETED:
                 continue
@@ -904,9 +949,13 @@ class MatchManager:
                 winners.append(s.white_team_id)
             elif s.winner == "black" and s.black_team_id:
                 winners.append(s.black_team_id)
+        if len(set(winners)) != len(winners):
+            raise EngineError("ROUND_CONFLICT", "Round contains a team advancing more than once.", status_code=409)
 
         active_winners = self._active_team_ids(winners)
         bye_team_id = active_winners.pop() if len(active_winners) % 2 == 1 else None
+        metadata = {"round": req.to_round, "format": "knockout", "from_round": req.from_round,
+                    "bye_team_id": bye_team_id}
         created = []
         for i in range(0, len(active_winners), 2):
             res = await self.create_match(
@@ -917,7 +966,7 @@ class MatchManager:
                     increment_ms=req.increment_ms,
                     untimed=req.untimed,
                     clock_start_mode=req.clock_start_mode,
-                    metadata={"round": req.to_round, "format": "knockout", "from_round": req.from_round},
+                    metadata=metadata,
                 )
             )
             created.append(res.match.match_id)
@@ -1062,9 +1111,10 @@ class MatchManager:
             session.websockets.discard(ws)
 
     def _cancel_timeout(self, session: MatchSession) -> None:
-        if session.timeout_task and not session.timeout_task.done():
-            session.timeout_task.cancel()
-            session.timeout_task = None
+        task = session.timeout_task
+        session.timeout_task = None
+        if task and not task.done() and task is not asyncio.current_task(loop=task.get_loop()):
+            task.cancel()
 
     def _schedule_timeout(self, session: MatchSession) -> None:
         self._cancel_timeout(session)

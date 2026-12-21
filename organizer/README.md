@@ -7,7 +7,8 @@ This workflow is for a ChessPad tournament where teams develop their own Python 
 1. Set a strong private `ADMIN_API_KEY` and `CHESS_COMPETITION_SECURITY=1` in the deployed ChessPad environment. The server requires an admin key in competition-security mode and rejects legacy short-format team keys. New and rotated team keys use a 128-bit random suffix.
 2. Rotate previously issued team keys from the admin UI before creating matches. Verify that a new test key works and an old one fails. Confirm administrator authentication with a private test login.
 3. The HTTP login failure limit is 30 failures per client address within 60 seconds. Existing player tokens remain usable during team-login throttling. Configure trusted proxy forwarding and an edge limiter for multiple service instances. Rehearse on the campus network and confirm the production instance is running the deployment.
-4. For pre-assigned teams, consider `first_move` clock start so the clock does not run before both agents are ready. Use a staging match to rehearse normal play, reconnection and linked blitz tiebreaks.
+4. For pre-assigned teams, consider `first_move` clock start so the clock does not run before both agents are ready. Use a staging match to rehearse normal play, reconnection, linked blitz tiebreaks and a server restart with durable SQLite storage. Graceful shutdown checkpoints elapsed time and downtime is paused. After an abrupt crash, review the most recent stored clock balances before continuing.
+5. Use distinct knockout round names. Rehearse an odd-team bracket and confirm the bye re-enters the next round automatically. For an existing round created before persisted byes were introduced, reconstruct the bracket manually using the original bye announcement.
 
 ## Review and lock the participant strategy
 
