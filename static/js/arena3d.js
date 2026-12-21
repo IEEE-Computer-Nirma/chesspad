@@ -437,7 +437,7 @@ class Arena3D {
     const fenSame = prev && prev.fenKey === p.fen.split(' ')[0] && !forceSnap;
 
     if (!fenSame) {
-      const animate = !forceSnap && sameMatch && Math.abs(plyDelta) === 1;
+      const animate = !forceSnap && sameMatch && plyDelta === 1;
       if (animate) this._diffAnimate(newMap, p.lastUci);
       else this._snap(newMap);
     }

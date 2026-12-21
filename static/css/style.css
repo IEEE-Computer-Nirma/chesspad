@@ -969,7 +969,7 @@ body.arena-mode .tag-wait {
 
 .match-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 580px) 1fr;
+  grid-template-columns: minmax(320px, 680px) 1fr;
   gap: 24px;
   align-items: start;
 }
@@ -1256,7 +1256,7 @@ body.arena-mode .tag-wait {
 }
 
 .moves-list {
-  height: 390px;
+  height: 460px;
   overflow-y: auto;
   background: var(--bg-subtle);
   border: 1px solid var(--border);

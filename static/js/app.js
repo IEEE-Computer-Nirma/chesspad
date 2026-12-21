@@ -1035,13 +1035,17 @@ with httpx.Client(timeout=35.0) as client:
 
   function applyMatchState(state, playSound = false) {
     currentState = state;
-    if (playSound) playMoveSound(state.in_check);
+    const maxPly = state.moves ? state.moves.length : 0;
+    if (viewingPly !== null && viewingPly > maxPly) {
+      viewingPly = maxPly;
+    }
+    const isLiveView = viewingPly === null || viewingPly >= maxPly;
+    if (playSound && isLiveView) playMoveSound(state.in_check);
 
     let displayFen = state.fen;
     let displayLastMove = state.last_move;
     let displayInCheck = state.in_check;
     let displayTurn = state.turn;
-    const isLiveView = viewingPly === null || viewingPly >= state.ply;
 
     if (isLiveView) {
       clockTicker.sync(state.clock);
@@ -1117,7 +1121,7 @@ with httpx.Client(timeout=35.0) as client:
     const banner = document.getElementById('match-status-banner');
     let statusText = '';
     if (!isLiveView) {
-      statusText = `History Ply ${viewingPly}/${state.ply}`;
+      statusText = `History Ply ${viewingPly}/${maxPly}`;
     } else if (state.status === 'waiting') {
       const oneJoined = Boolean(state.white.joined) !== Boolean(state.black.joined);
       statusText = oneJoined ? 'Waiting for opponent...' : 'Waiting for players';
@@ -1155,10 +1159,10 @@ with httpx.Client(timeout=35.0) as client:
     document.getElementById('btn-draw-offer').disabled = !(state.status === 'active' && hasPlayerToken);
     document.getElementById('btn-draw-claim').disabled = !(state.status === 'active' && Boolean(getTokenForSide(state, state.turn)) && state.can_claim_draw);
 
-    const activePly = isLiveView ? state.ply : viewingPly;
+    const activePly = isLiveView ? maxPly : viewingPly;
     document.getElementById('btn-nav-start').disabled = activePly === 0;
     document.getElementById('btn-nav-prev').disabled = activePly === 0;
-    document.getElementById('btn-nav-play').disabled = state.moves.length === 0;
+    document.getElementById('btn-nav-play').disabled = maxPly === 0;
     document.getElementById('btn-nav-next').disabled = isLiveView;
     document.getElementById('btn-nav-live').disabled = isLiveView;
 
@@ -1174,14 +1178,14 @@ with httpx.Client(timeout=35.0) as client:
       const wCell = document.createElement('div');
       wCell.className = 'move-cell' + (activePly === w.ply ? ' active-ply' : '');
       wCell.innerHTML = `<span>${escapeHtml(w.san)}</span><span class="move-time">${(w.elapsed_ms / 1000).toFixed(1)}s</span>`;
-      wCell.onclick = () => { stopReplay(); viewingPly = w.ply === state.ply ? null : w.ply; applyMatchState(currentState, false); };
+      wCell.onclick = () => { stopReplay(); viewingPly = w.ply >= maxPly ? null : w.ply; applyMatchState(currentState, false); };
       row.appendChild(wCell);
 
       const bCell = document.createElement('div');
       if (b) {
         bCell.className = 'move-cell' + (activePly === b.ply ? ' active-ply' : '');
         bCell.innerHTML = `<span>${escapeHtml(b.san)}</span><span class="move-time">${(b.elapsed_ms / 1000).toFixed(1)}s</span>`;
-        bCell.onclick = () => { stopReplay(); viewingPly = b.ply === state.ply ? null : b.ply; applyMatchState(currentState, false); };
+        bCell.onclick = () => { stopReplay(); viewingPly = b.ply >= maxPly ? null : b.ply; applyMatchState(currentState, false); };
       }
       row.appendChild(bCell);
       movesEl.appendChild(row);
@@ -1504,15 +1508,17 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
   document.getElementById('btn-nav-prev').onclick = () => {
     stopReplay();
     if (!currentState) return;
-    const cur = viewingPly === null ? currentState.ply : viewingPly;
+    const maxPly = currentState.moves ? currentState.moves.length : 0;
+    const cur = viewingPly === null ? maxPly : viewingPly;
     viewingPly = Math.max(0, cur - 1);
     applyMatchState(currentState, false);
   };
   document.getElementById('btn-nav-next').onclick = () => {
     stopReplay();
     if (!currentState || viewingPly === null) return;
+    const maxPly = currentState.moves ? currentState.moves.length : 0;
     const next = viewingPly + 1;
-    viewingPly = next >= currentState.ply ? null : next;
+    viewingPly = next >= maxPly ? null : next;
     applyMatchState(currentState, false);
   };
   document.getElementById('btn-nav-live').onclick = () => { stopReplay(); if (currentState) { viewingPly = null; applyMatchState(currentState, false); } };
@@ -1522,15 +1528,17 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       stopReplay();
       return;
     }
-    if (viewingPly === null || viewingPly >= currentState.ply) {
+    const maxPly = currentState.moves.length;
+    if (viewingPly === null || viewingPly >= maxPly) {
       viewingPly = 0;
       applyMatchState(currentState, false);
     }
     document.getElementById('btn-nav-play').textContent = 'Pause';
     replayTimer = setInterval(() => {
       if (!currentState) { stopReplay(); return; }
-      const next = (viewingPly === null ? currentState.ply : viewingPly) + 1;
-      if (next >= currentState.ply) {
+      const latestMax = currentState.moves.length;
+      const next = (viewingPly === null ? latestMax : viewingPly) + 1;
+      if (next >= latestMax) {
         viewingPly = null;
         applyMatchState(currentState, true);
         stopReplay();
@@ -1540,6 +1548,16 @@ curl -X POST "${ApiClient.baseUrl}/api/matches/${state.match_id}/moves" \\
       }
     }, 850);
   };
+
+  document.addEventListener('keydown', (e) => {
+    if (!currentState || viewMatch.classList.contains('hidden')) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); document.getElementById('btn-nav-prev').click(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); document.getElementById('btn-nav-next').click(); }
+    else if (e.key === 'Home') { e.preventDefault(); document.getElementById('btn-nav-start').click(); }
+    else if (e.key === 'End') { e.preventDefault(); document.getElementById('btn-nav-live').click(); }
+  });
 
   // Admin Team Add, Knockout & Scoring forms
   document.getElementById('admin-reg-team-form').addEventListener('submit', async (e) => {

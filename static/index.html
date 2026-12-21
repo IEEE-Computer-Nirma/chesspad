@@ -651,18 +651,23 @@
           <div class="board-wrapper">
             <div id="chessboard" class="chessboard"></div>
             <div id="arena3d-host" class="arena3d-host" aria-label="3D chess board. Drag to rotate, scroll or pinch to zoom."></div>
+            <div class="view-toggle" role="group" aria-label="Board view">
+              <button type="button" id="btn-view-2d" class="btn btn-sm active" aria-pressed="true" aria-label="2D board">2D</button>
+              <button type="button" id="btn-view-3d" class="btn btn-sm" aria-pressed="false" aria-label="3D board">3D</button>
+              <button type="button" id="btn-arena-settings" class="btn btn-sm hidden" title="3D arena settings" aria-label="3D arena settings">&#9881;</button>
+            </div>
             <div id="arena-settings" class="arena-settings hidden">
-              <h4>3D Arena Settings</h4>
-              <label>Display quality
+              <h4>3D Settings</h4>
+              <label>Quality
                 <select id="arena-quality">
                   <option value="high">High · 3D</option>
                   <option value="low">Low · 3D</option>
-                  <option value="2d">2D Classic</option>
+                  <option value="2d">2D</option>
                 </select>
               </label>
-              <label>Show coordinates <input type="checkbox" id="arena-coords" checked /></label>
+              <label>Coordinates <input type="checkbox" id="arena-coords" checked /></label>
               <button type="button" id="arena-reset-cam" class="btn btn-sm">Reset camera</button>
-              <p class="hint">Drag to rotate the 3D board. Scroll or pinch to zoom.</p>
+              <p class="hint">Drag to rotate. Scroll or pinch to zoom.</p>
             </div>
             <div id="promo-modal" class="promo-modal hidden">
               <div class="promo-choices"></div>
@@ -690,11 +695,6 @@
               <button id="btn-nav-live" class="btn btn-sm btn-primary" title="Live">Live &gt;|</button>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <div class="view-toggle" role="group" aria-label="Board view">
-                <button type="button" id="btn-view-2d" class="btn btn-sm active" aria-pressed="true">View 2D</button>
-                <button type="button" id="btn-view-3d" class="btn btn-sm" aria-pressed="false">Go 3D</button>
-                <button type="button" id="btn-arena-settings" class="btn btn-sm hidden" title="3D arena settings" aria-label="3D arena settings">&#9881;</button>
-              </div>
               <button id="btn-copy-fen" class="btn btn-sm">Copy FEN</button>
               <button id="btn-undo" class="btn btn-sm hidden">Undo</button>
               <button id="btn-draw-offer" class="btn btn-sm hidden">Draw</button>

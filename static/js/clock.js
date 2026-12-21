@@ -30,8 +30,19 @@ class ClockTicker {
   }
 
   sync(clockSnapshot) {
+    const unchanged =
+      this.snapshot &&
+      clockSnapshot &&
+      this.snapshot.running === clockSnapshot.running &&
+      this.snapshot.active_side === clockSnapshot.active_side &&
+      this.snapshot.white_ms === clockSnapshot.white_ms &&
+      this.snapshot.black_ms === clockSnapshot.black_ms &&
+      this.snapshot.untimed === clockSnapshot.untimed;
+
     this.snapshot = clockSnapshot;
-    this.syncedAtPerf = performance.now();
+    if (!unchanged) {
+      this.syncedAtPerf = performance.now();
+    }
     this.emit();
     if (this.timerId) {
       clearInterval(this.timerId);
