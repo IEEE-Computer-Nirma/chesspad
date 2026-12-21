@@ -344,7 +344,10 @@ class MatchManager:
     def resolve_team_by_key(self, raw_key: Optional[str]) -> Optional[dict]:
         if not raw_key:
             return None
-        tid = self.teams_by_key_hash.get(_hash_key(raw_key.strip()))
+        key = raw_key.strip()
+        if settings.competition_security and not re.fullmatch(r"cp_[a-z0-9_]+_[a-f0-9]{32}", key):
+            return None
+        tid = self.teams_by_key_hash.get(_hash_key(key))
         team = self.teams.get(tid) if tid else None
         if team and team.get("deleted_at_iso"):
             return None
@@ -363,7 +366,7 @@ class MatchManager:
             team_id = f"{base_slug}-{suffix}"
             suffix += 1
 
-        team_key = f"cp_{team_id.replace('-', '_')}_{secrets.token_hex(3)}"
+        team_key = f"cp_{team_id.replace('-', '_')}_{secrets.token_hex(16)}"
         key_hash = _hash_key(team_key)
         created_at = utc_now_iso()
 
@@ -416,7 +419,7 @@ class MatchManager:
         old_hash = team["team_key_hash"]
         self.teams_by_key_hash.pop(old_hash, None)
 
-        new_key = f"cp_{team_id.replace('-', '_')}_{secrets.token_hex(3)}"
+        new_key = f"cp_{team_id.replace('-', '_')}_{secrets.token_hex(16)}"
         new_hash = _hash_key(new_key)
         team["team_key_hash"] = new_hash
         self.teams_by_key_hash[new_hash] = team_id

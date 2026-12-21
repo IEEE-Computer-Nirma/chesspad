@@ -99,6 +99,7 @@ python -m pytest -v
 | `CHESS_DB_PATH` | `data/matches.db` | Path to the SQLite database file |
 | `MAX_ACTIVE_MATCHES` | `500` | Maximum concurrent active matches |
 | `ADMIN_API_KEY` | `""` | Organizer key required for `/api/admin/*` and (when set) match creation |
+| `CHESS_COMPETITION_SECURITY` | `0` | Set to `1` for tournaments to require an admin key and reject legacy short team keys |
 | `HF_TOKEN` | `""` | Optional Hugging Face token for dataset backups |
 | `HF_DATASET_REPO` | `ieee-cs-nu/chesspad_dataset` | Target Hugging Face dataset repository |
 | `CORS_ORIGINS` | `*` | Comma-separated list of allowed CORS origins |
@@ -108,11 +109,13 @@ python -m pytest -v
 ## How to Use the Platform
 
 ### For Organizers (Admin)
-1. Set `ADMIN_API_KEY` in your environment before starting the server.
+1. Set a strong `ADMIN_API_KEY` in your environment before starting the server. For tournaments, also set `CHESS_COMPETITION_SECURITY=1` and rotate previously issued team keys before creating live matches.
 2. Open `http://localhost:7860/?admin=1` and unlock with your admin key.
 3. Register competing teams (or let teams self-register in the **Teams & Bots** tab).
 4. Generate pairings using **Knockout**, **Round-Robin**, or **Swiss**, or create individual custom matches.
 5. Share each match URL (`http://localhost:7860/?match=<match_id>`) with spectators and players.
+
+For competitions with an external participant scaffold and approved source submissions, see the [organizer workflow](organizer/README.md). The guide includes credential migration and independent check-in verification.
 
 ### For Players & Bot Developers
 1. **Register a Team**: Go to the **Teams & Bots** tab (or `POST /api/teams/register`) to get your `team_id` and secret `team_key` (`cp_...`).
