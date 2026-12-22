@@ -61,6 +61,11 @@ def test_auth_failure_limit_and_recovery(tmp_path):
                                                                       "black_name": "Other Bot"})
                     assert created.status_code == 201
                     match = created.json()
+                    mid = match["match"]["match_id"]
+                    joined = await client.post(f"/api/matches/{mid}/join",
+                                               json={"side": "white", "team_key": team.team_key})
+                    assert joined.status_code == 200
+                    player_token = joined.json()["player_token"]
                     for _ in range(3):
                         res = await client.post("/api/teams/verify", json={"team_key": "invalid"})
                         assert res.status_code == 401
@@ -68,9 +73,8 @@ def test_auth_failure_limit_and_recovery(tmp_path):
                     assert res.status_code == 429 and res.headers["Retry-After"] == "10"
                     assert (await client.get("/health")).status_code == 200
                     # A participant already connected on the same network can still play.
-                    mid = match["match"]["match_id"]
                     move = await client.post(f"/api/matches/{mid}/moves", json={"move": "e2e4", "expected_ply": 0},
-                                             headers={"Authorization": f"Bearer {match['white_token']}"})
+                                             headers={"Authorization": f"Bearer {player_token}"})
                     assert move.status_code == 200
                     now[0] += 10
                     assert (await client.post("/api/teams/verify", json={"team_key": team.team_key})).status_code == 200

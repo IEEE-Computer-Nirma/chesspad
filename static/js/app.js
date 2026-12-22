@@ -279,6 +279,7 @@ with httpx.Client(timeout=35.0) as client:
   }
 
   function getTokenForSide(state, side) {
+    if (!state[side].joined) return null;
     const tokens = loadMatchTokens(state.match_id);
     if (side === 'white' && tokens.white_token) return tokens.white_token;
     if (side === 'black' && tokens.black_token) return tokens.black_token;
@@ -920,7 +921,8 @@ with httpx.Client(timeout=35.0) as client:
       if (currentMatchId !== matchId) return;
       try {
         const latest = await ApiClient.getMatch(matchId);
-        if (!currentState || latest.ply !== currentState.ply || latest.status !== currentState.status) {
+        if (!currentState || latest.ply !== currentState.ply || latest.status !== currentState.status ||
+            latest.white.joined !== currentState.white.joined || latest.black.joined !== currentState.black.joined) {
           const isNewMove = currentState && latest.ply > currentState.ply;
           applyMatchState(latest, isNewMove);
         }
@@ -979,11 +981,13 @@ with httpx.Client(timeout=35.0) as client:
 
   function updateSeatBarControls(side, slot, btnEl, state) {
     const alreadyHolding = Boolean(getTokenForSide(state, side));
-    const canOfferJoin = !alreadyHolding && state.status !== 'completed' && state.status !== 'aborted' && (!slot.joined || slot.has_passcode);
+    const team = getSavedTeam();
+    const canClaimSeat = !slot.team_id || team?.team_id === slot.team_id;
+    const canOfferJoin = canClaimSeat && !alreadyHolding && state.status !== 'completed' && state.status !== 'aborted' && (!slot.joined || slot.has_passcode);
 
     if (canOfferJoin) {
       btnEl.classList.remove('hidden');
-      btnEl.textContent = slot.joined ? 'Unlock' : 'Sit & Play';
+      btnEl.textContent = slot.joined ? 'Unlock' : slot.team_id ? 'Join Match' : 'Sit & Play';
       btnEl.onclick = () => openSeatModal(side, slot);
     } else {
       btnEl.classList.add('hidden');

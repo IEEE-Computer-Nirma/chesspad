@@ -17,10 +17,10 @@ async def test_assigned_seat_rejects_passcodes_and_accepts_team_key(tmp_path):
         # Simulate an existing record from the previous release.
         manager.sessions[mid].white_passcode = 'legacy-pass'
         assert (await client.post(f'/api/matches/{mid}/join', json={'passcode':'legacy-pass'})).status_code == 401
-        assert (await client.post(f'/api/matches/{mid}/moves', json={'move':'e2e4'}, headers={'Authorization':'Bearer legacy-pass'})).status_code == 401
         assert (await client.get('/api/lookup', params={'code':'legacy-pass'})).status_code == 404
         joined = await client.post(f'/api/matches/{mid}/join', json={'team_key':team['team_key'],'side':'white'})
         assert joined.status_code == 200
+        assert (await client.post(f'/api/matches/{mid}/moves', json={'move':'e2e4'}, headers={'Authorization':'Bearer legacy-pass'})).status_code == 401
         assert (await client.post(f'/api/matches/{mid}/moves', json={'move':'e2e4'}, headers={'Authorization':'Bearer '+joined.json()['player_token']})).status_code == 200
     manager.shutdown()
 

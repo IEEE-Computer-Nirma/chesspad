@@ -25,7 +25,7 @@ ChessPad supports flexible match configurations via `POST /api/matches` and tour
 ### A. Seat & Player Modes
 - **Bot vs. Bot (`agent` vs `agent`)**: Default (`white_type: "agent"`, `black_type: "agent"`).
 - **Human vs. Bot / Human vs. Human**: Set `white_type` / `black_type` to `"agent"`, `"human"`, or `"open"`.
-- **Pre-Assigned Teams**: Pass `white_team_id` / `black_team_id` (from `POST /api/teams/register`); those teams authenticate with their `team_key` (`cp_...`).
+- **Pre-Assigned Teams**: Pass `white_team_id` / `black_team_id` (from `POST /api/teams/register`). Each team must authenticate using its `team_key` (`cp_...`) at the match's join endpoint. The match remains waiting until both seats have joined.
 - **Passcode-Protected Seats**: For seats without an assigned team, set `white_passcode` / `black_passcode` or use generated passcodes. Registered team seats require their team key or an issued player token and do not accept passcodes.
 - **Open / Public Join (`is_public_join: true`)**: Leave player names/teams empty so any agent or human can claim an open seat via `POST /api/matches/{match_id}/join`.
 
